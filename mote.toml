@@ -1,0 +1,71 @@
+# Mote configuration.
+# Save this file and the changes apply immediately. Right-click the tray icon for options.
+
+[general]
+language = "auto"      # auto | en | es | zh
+layer = "desktop"      # desktop | bottom | top
+
+# --- Data sources ---------------------------------------------------------
+# Each measure updates on its own schedule; Mote sleeps in between.
+
+[measure.day]
+type = "time"
+format = "%A"
+
+[measure.date]
+type = "time"
+format = "%e %B %Y"
+
+[measure.week]
+type = "time"
+format = "W%V"
+
+[measure.cpu]
+type = "cpu"
+
+[measure.ram]
+type = "memory"
+
+# --- Widgets ----------------------------------------------------------------
+# anchor + x/y place a widget relative to the screen; width/height are in pixels at 100% scaling.
+
+[widget.day]
+anchor = "top-right"
+x = -64
+y = 56
+width = 720
+height = 120
+font = "Segoe UI Light"
+size = 72
+color = "#F4E6D3"
+align = "right"
+spacing = 6
+uppercase = true
+text = "{day}"
+
+[widget.date]
+anchor = "top-right"
+x = -64
+y = 172
+width = 720
+height = 44
+font = "Segoe UI"
+size = 20
+color = "#E0A872"
+align = "right"
+spacing = 2
+text = "{date}  ·  {week}"
+
+[widget.system]
+anchor = "top-right"
+x = -64
+y = 226
+width = 720
+height = 36
+font = "Segoe UI"
+size = 14
+color = "#F4E6D3"
+opacity = 0.7
+align = "right"
+spacing = 1
+text = "CPU {cpu}   RAM {ram}"

@@ -1,0 +1,264 @@
+//! Configuration model (TOML). Everything has a default so a config can be tiny.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+pub const DEFAULT_TOML: &str = include_str!("../mote.toml");
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+pub struct Config {
+    pub general: General,
+    pub measure: BTreeMap<String, MeasureCfg>,
+    pub widget: BTreeMap<String, WidgetCfg>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(default)]
+pub struct General {
+    /// auto | en | es | zh
+    pub language: String,
+    pub layer: Layer,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        General { language: "auto".into(), layer: Layer::Desktop }
+    }
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Layer {
+    /// Attached to the desktop, under the icons. Falls back to `Bottom` if that fails.
+    Desktop,
+    /// Lowest top-level window.
+    Bottom,
+    /// Above normal windows.
+    Top,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Time,
+    Countdown,
+    Cpu,
+    Memory,
+    Disk,
+    Network,
+    Battery,
+    Uptime,
+    File,
+    Calc,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct MeasureCfg {
+    #[serde(rename = "type")]
+    pub kind: Kind,
+    /// time: strftime-like pattern. Others: a template containing `{v}`.
+    pub format: Option<String>,
+    /// countdown: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` (local time).
+    pub target: Option<String>,
+    /// countdown: start date, only used to compute a 0..1 ratio for bars.
+    pub start: Option<String>,
+    /// disk: drive such as `C:\`.
+    pub drive: Option<String>,
+    /// file: path to read.
+    pub path: Option<String>,
+    /// calc: `a + b`, `a - b`, `a * b` or `a / b`; operands are measure names or numbers.
+    pub expr: Option<String>,
+    /// memory/disk: percent | used | free | total. countdown: days | hours | full.
+    pub unit: Option<String>,
+    /// network: down | up.
+    pub dir: Option<String>,
+    /// Seconds between updates. Sensible defaults per type.
+    pub interval: Option<f64>,
+    pub decimals: Option<usize>,
+}
+
+impl Default for MeasureCfg {
+    fn default() -> Self {
+        MeasureCfg {
+            kind: Kind::Time,
+            format: None,
+            target: None,
+            start: None,
+            drive: None,
+            path: None,
+            expr: None,
+            unit: None,
+            dir: None,
+            interval: None,
+            decimals: None,
+        }
+    }
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WKind {
+    Text,
+    Bar,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct WidgetCfg {
+    #[serde(rename = "type")]
+    pub kind: WKind,
+    pub enabled: bool,
+    /// Text template. `{name}` is replaced by the measure called `name`.
+    pub text: String,
+    /// bar: measure whose ratio fills the bar.
+    pub source: Option<String>,
+    pub anchor: Anchor,
+    /// Offset from the anchor, in pixels at 100% scaling.
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    /// Monitor index, 0 is the primary one.
+    pub monitor: usize,
+    pub font: String,
+    pub size: f32,
+    pub weight: u32,
+    pub color: String,
+    pub opacity: f32,
+    pub align: Align,
+    /// Extra space between letters, in pixels at 100% scaling.
+    pub spacing: f32,
+    pub uppercase: bool,
+    pub shadow: bool,
+    /// bar: background color and corner radius.
+    pub track: String,
+    pub radius: f32,
+}
+
+impl Default for WidgetCfg {
+    fn default() -> Self {
+        WidgetCfg {
+            kind: WKind::Text,
+            enabled: true,
+            text: String::new(),
+            source: None,
+            anchor: Anchor::TopLeft,
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 100,
+            monitor: 0,
+            font: "Segoe UI".into(),
+            size: 24.0,
+            weight: 400,
+            color: "#FFFFFF".into(),
+            opacity: 1.0,
+            align: Align::Left,
+            spacing: 0.0,
+            uppercase: false,
+            shadow: true,
+            track: "#FFFFFF30".into(),
+            radius: 4.0,
+        }
+    }
+}
+
+pub fn parse(src: &str) -> Result<Config, String> {
+    toml::from_str(src).map_err(|e| e.to_string())
+}
+
+/// `#RGB`, `#RRGGBB` or `#RRGGBBAA` to (r, g, b, a) in 0..=1. Invalid input is opaque white.
+pub fn color(s: &str) -> [f32; 4] {
+    let h = s.trim().trim_start_matches('#');
+    let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
+    let nib = |i: usize| u8::from_str_radix(h.get(i..i + 1)?, 16).ok().map(|n| n * 17);
+    let (r, g, b, a) = match h.len() {
+        3 => (nib(0), nib(1), nib(2), Some(255)),
+        6 => (byte(0), byte(2), byte(4), Some(255)),
+        8 => (byte(0), byte(2), byte(4), byte(6)),
+        _ => (None, None, None, None),
+    };
+    match (r, g, b, a) {
+        (Some(r), Some(g), Some(b), Some(a)) => {
+            [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0]
+        }
+        _ => [1.0, 1.0, 1.0, 1.0],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shipped_default_is_valid() {
+        let c = parse(DEFAULT_TOML).expect("default config must parse");
+        assert!(!c.widget.is_empty());
+        for w in c.widget.values() {
+            // every {placeholder} must name a measure
+            for name in placeholders(&w.text) {
+                assert!(c.measure.contains_key(name), "unknown measure {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn examples_are_valid() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let c = parse(&std::fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            for w in c.widget.values() {
+                for name in placeholders(&w.text).into_iter().chain(w.source.as_deref()) {
+                    assert!(c.measure.contains_key(name), "{path:?}: unknown measure {name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_config_is_valid() {
+        assert!(parse("").is_ok());
+    }
+
+    #[test]
+    fn unknown_key_type_is_reported() {
+        assert!(parse("[measure.a]\ntype = \"nope\"").is_err());
+    }
+
+    #[test]
+    fn colors() {
+        assert_eq!(color("#000000"), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(color("#fff"), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(color("#FF000080")[3], 128.0 / 255.0);
+        assert_eq!(color("garbage"), [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    fn placeholders(t: &str) -> Vec<&str> {
+        t.split('{').skip(1).filter_map(|p| p.split('}').next()).collect()
+    }
+}

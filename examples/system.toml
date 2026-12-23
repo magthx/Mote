@@ -1,0 +1,44 @@
+# A compact system monitor in the bottom-left corner.
+
+[measure.cpu]
+type = "cpu"
+
+[measure.ram]
+type = "memory"
+
+[measure.disk]
+type = "disk"
+drive = "C:\\"
+unit = "percent"
+
+[measure.down]
+type = "network"
+dir = "down"
+
+[measure.up]
+type = "network"
+dir = "up"
+
+[widget.stats]
+anchor = "bottom-left"
+x = 40
+y = -40
+width = 420
+height = 110
+font = "Segoe UI Semibold"
+size = 15
+color = "#F4E6D3"
+spacing = 1
+text = "CPU   {cpu}\nRAM   {ram}\nDISK  {disk}\nNET   v {down}   ^ {up}"
+
+[widget.cpu_bar]
+type = "bar"
+source = "cpu"
+anchor = "bottom-left"
+x = 40
+y = -150
+width = 180
+height = 4
+color = "#E0A872"
+track = "#F4E6D322"
+radius = 2

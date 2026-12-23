@@ -1,0 +1,47 @@
+# A centered countdown with a progress bar. Copy it over mote.toml to try it.
+
+[measure.days]
+type = "countdown"
+target = "2027-01-01"
+start = "2026-01-01"
+unit = "days"
+format = "{v}"
+
+[measure.date]
+type = "time"
+format = "%A, %e %B"
+
+[widget.number]
+anchor = "center"
+y = -40
+width = 700
+height = 200
+font = "Segoe UI Light"
+size = 120
+color = "#F4E6D3"
+align = "center"
+text = "{days}"
+
+[widget.caption]
+anchor = "center"
+y = 70
+width = 700
+height = 40
+font = "Segoe UI"
+size = 18
+color = "#E0A872"
+align = "center"
+spacing = 3
+uppercase = true
+text = "days left  ·  {date}"
+
+[widget.progress]
+type = "bar"
+source = "days"
+anchor = "center"
+y = 120
+width = 360
+height = 6
+color = "#E0A872"
+track = "#F4E6D322"
+radius = 3

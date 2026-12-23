@@ -1,37 +1,106 @@
-# winwid
+# Mote
 
-A small desktop widget for Windows that shows the current day of the week in large type, right on your wallpaper. It has no window frame, ignores mouse clicks and sits below every other window, so it never gets in the way. A tray icon lets you close it.
+English | [Español](README.es.md) | [简体中文](README.zh-CN.md)
 
-The days are displayed in Spanish (LUNES, MARTES, ...) using the Anurati font.
+A tiny desktop widget engine for Windows. Mote puts text and progress bars on your desktop (the date, a countdown, CPU and memory, battery, anything you can describe in a few lines of TOML) and then goes back to sleep.
 
-## Resource use
+- One 380 KB executable. No installer, no runtime, no dependencies to install.
+- About 8 MB of private memory and effectively 0% CPU. Mote has no polling loop: it sleeps until the next measure is due, and until a message or a config change arrives.
+- A single readable `mote.toml`. Save the file and the widgets update instantly.
+- English, Spanish and Chinese: interface, and day and month names follow your Windows language.
+- Written in Rust against the Win32, Direct2D and DirectWrite APIs.
 
-winwid does almost nothing while it runs. It has no polling loop: a single timer wakes it up once an hour at most, and sooner only to catch midnight. The rest of the time the process is idle. It uses only the Windows API through Python's standard library, with no third-party dependencies, so memory use is a few tens of MB at most.
+## Quick start
 
-## Download
+1. Download `mote.exe` from the [Releases](../../releases) page.
+2. Run it. A `mote.toml` is created next to it and a small dot appears in the system tray.
+3. Right-click the tray icon to reload, open the configuration, or quit.
 
-The easiest way is to grab `winwid.exe` from the [Releases](../../releases) page and run it. No Python needed.
+To start it with Windows, put a shortcut to `mote.exe` in the folder opened by `shell:startup`.
 
-## Running from source
+## Configuration
 
-Requires Python 3.9 or newer on Windows. There is nothing to install: double-click `main.pyw`, or from a terminal:
+A widget shows text built from named measures. This is the whole file for a clock:
+
+```toml
+[measure.clock]
+type = "time"
+format = "%H:%M"
+
+[widget.clock]
+anchor = "top-right"
+x = -64
+y = 56
+font = "Segoe UI Light"
+size = 72
+color = "#F4E6D3"
+align = "right"
+text = "{clock}"
+```
+
+`{clock}` is replaced by the value of the measure called `clock`. The file that ships with Mote shows more, and [`examples/`](examples) has two complete layouts. Every option has a default, so a config can be tiny.
+
+### Measures
+
+| `type` | Shows | Useful options |
+|---|---|---|
+| `time` | Date and time | `format`: `%A %a %B %b %d %e %m %Y %y %H %I %M %S %p %j %V %u %F %T %R` |
+| `countdown` | Time left until a date | `target`, `start` (for bars), `unit` = `days`, `hours` or `full` |
+| `cpu` | CPU usage | `interval`, `decimals` |
+| `memory` | RAM | `unit` = `percent`, `used`, `free`, `total` |
+| `disk` | Disk space | `drive`, `unit` = `free`, `used`, `total`, `percent` |
+| `network` | Download or upload rate | `dir` = `down` or `up` |
+| `battery` | Battery level | |
+| `uptime` | Time since boot | |
+| `file` | Contents of a text file | `path` |
+| `calc` | `a + b`, `a - b`, `a * b`, `a / b` over measures or numbers | `expr`, `decimals` |
+
+All measures accept `format` (a template containing `{v}`, except `time`), `interval` in seconds, and `decimals`.
+
+### Widgets
+
+`type` is `text` (default) or `bar` (filled according to the `source` measure's ratio). Position with `anchor` (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`), `x`, `y`, and `monitor`. Style with `font`, `size`, `weight`, `color` (`#RRGGBB` or `#RRGGBBAA`), `opacity`, `align`, `spacing`, `uppercase`, `shadow`. Sizes are in pixels at 100% scaling and follow each monitor's DPI.
+
+### General
+
+```toml
+[general]
+language = "auto"   # auto | en | es | zh
+layer = "desktop"   # desktop | bottom | top
+```
+
+`desktop` attaches widgets to the desktop, above the wallpaper and below the icons, so they stay visible when you use Show Desktop. If Windows does not allow it, Mote falls back to `bottom` (below all windows). Use `top` to keep widgets above other windows.
+
+## Performance
+
+Measured on Windows 11 with the default configuration (three widgets, CPU and memory updating every few seconds):
+
+| | |
+|---|---|
+| Executable | 380 KB |
+| Private memory | about 8 MB |
+| CPU | about 0% |
+| Disk and network | none |
+
+Software rendering is used on purpose: Mote holds no GPU resources and draws only when a widget's text actually changes.
+
+## Building
+
+Requires a recent stable Rust toolchain and the MSVC build tools.
 
 ```
-pythonw main.pyw
+cargo test
+cargo build --release
 ```
 
-To quit, right-click the duck icon in the system tray and choose "Salir".
+The binary is `target/release/mote.exe`.
 
-## Building the executable
+## Limitations
 
-```
-pip install pyinstaller
-pyinstaller --onefile --noconsole --name winwid --icon duck.ico ^
-  --add-data "Anurati-Regular.otf;." --add-data "duck.ico;." main.pyw
-```
+- Windows 10 and 11 only.
+- Desktop attachment depends on the shell layout of your Windows build. If widgets do not appear, set `layer = "bottom"`.
+- No plugins, images or animations. This is deliberate.
 
-The result is in `dist/winwid.exe`. To start it with Windows, put a shortcut to it in `shell:startup`.
+## License
 
-## Customizing
-
-Window size and font size are set near the top of `main.pyw` (`WIDTH`, `HEIGHT`, `FONT_PT`). The text colour is the `SetTextColor` call, and the result is always drawn as white with soft edges. To change the language, edit the `DAYS` tuple.
+MIT
