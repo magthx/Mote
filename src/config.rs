@@ -23,16 +23,15 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        General { language: "auto".into(), layer: Layer::Desktop }
+        General { language: "auto".into(), layer: Layer::Bottom }
     }
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Layer {
-    /// Attached to the desktop, under the icons. Falls back to `Bottom` if that fails.
-    Desktop,
-    /// Lowest top-level window.
+    /// Just above the desktop, below every other window. (`desktop` is accepted as an alias.)
+    #[serde(alias = "desktop")]
     Bottom,
     /// Above normal windows.
     Top,

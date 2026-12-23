@@ -66,10 +66,10 @@ Todas las medidas aceptan `format` (una plantilla con `{v}`, salvo `time`), `int
 ```toml
 [general]
 language = "auto"   # auto | en | es | zh
-layer = "desktop"   # desktop | bottom | top
+layer = "bottom"    # bottom | top
 ```
 
-`desktop` ancla los widgets al escritorio, sobre el fondo y bajo los íconos, de modo que siguen visibles con "Mostrar escritorio". Si Windows no lo permite, Mote usa `bottom` (debajo de todas las ventanas). Usa `top` para mantenerlos por encima de otras ventanas.
+`bottom` (por defecto) mantiene los widgets justo encima del escritorio y debajo de cualquier otra ventana, así que nunca estorban y se ven siempre que se ve el escritorio, también tras "Mostrar escritorio". `top` los mantiene por encima de otras ventanas.
 
 ## Rendimiento
 
@@ -98,7 +98,7 @@ El binario queda en `target/release/mote.exe`.
 ## Limitaciones
 
 - Solo Windows 10 y 11.
-- El anclaje al escritorio depende de la estructura del shell de tu versión de Windows. Si los widgets no aparecen, usa `layer = "bottom"`.
+- Los widgets viven en el escritorio, así que una aplicación o juego a pantalla completa los tapa, igual que tapa el escritorio. Usa `layer = "top"` si quieres verlos sobre esas ventanas.
 - Sin plugins, imágenes ni animaciones. Es deliberado.
 
 ## Licencia

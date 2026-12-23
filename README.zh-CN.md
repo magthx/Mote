@@ -66,10 +66,10 @@ text = "{clock}"
 ```toml
 [general]
 language = "auto"   # auto | en | es | zh
-layer = "desktop"   # desktop | bottom | top
+layer = "bottom"    # bottom | top
 ```
 
-`desktop` 会把小部件附着在桌面上，位于壁纸之上、图标之下，因此使用“显示桌面”时依然可见。如果 Windows 不允许，Mote 会回退到 `bottom`（位于所有窗口之下）。使用 `top` 可让小部件始终显示在其他窗口之上。
+`bottom`（默认）让小部件紧贴在桌面之上、位于所有其他窗口之下，因此不会妨碍你工作，只要桌面可见它们就可见，包括使用“显示桌面”之后。`top` 则让它们显示在其他窗口之上。
 
 ## 性能
 
@@ -98,7 +98,7 @@ cargo build --release
 ## 限制
 
 - 仅支持 Windows 10 和 11。
-- 附着到桌面的方式取决于你的 Windows 版本的壳层结构。如果小部件没有出现，请设置 `layer = "bottom"`。
+- 小部件位于桌面层，因此全屏应用或游戏会遮住它们，就像遮住桌面本身一样。如果希望在这些窗口之上也能看到，请使用 `layer = "top"`。
 - 没有插件、图片或动画。这是有意为之。
 
 ## 许可证

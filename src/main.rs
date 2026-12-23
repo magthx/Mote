@@ -116,7 +116,7 @@ impl Widget {
                 ex, CLASS, w!("Mote"), WS_POPUP, x, y, ww, wh, None, None,
                 Some(GetModuleHandleW(None)?.into()), None,
             )?;
-            let mut wd = Widget {
+            let wd = Widget {
                 hwnd,
                 surface: Surface::new(gfx, ww, wh)?,
                 cfg: cfg.clone(),
@@ -125,18 +125,9 @@ impl Widget {
                 size: SIZE { cx: ww, cy: wh },
                 last: String::new(),
             };
-            let mut layer = layer;
-            if layer == Layer::Desktop {
-                match attach_desktop(hwnd, POINT { x, y }) {
-                    Some(p) => wd.dst = p,
-                    None => layer = Layer::Bottom,
-                }
-            }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             // After showing: placing a hidden window in the z-order is not reliable.
-            if layer != Layer::Desktop {
-                place_top_level(hwnd, layer);
-            }
+            place_top_level(hwnd, layer);
             Ok(wd)
         }
     }
@@ -198,45 +189,6 @@ fn place_top_level(hwnd: HWND, layer: Layer) {
     unsafe {
         let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
-}
-
-/// Re-parents the widget into the desktop, above the wallpaper and below the icons, so it stays
-/// visible with "show desktop". Returns the window position in the parent's coordinates, or
-/// `None` if the shell layout is not one we recognise.
-unsafe fn attach_desktop(hwnd: HWND, screen: POINT) -> Option<POINT> {
-    let progman = FindWindowW(w!("Progman"), None).ok()?;
-    let mut res = 0usize;
-    // Asks the shell to create the wallpaper WorkerW window.
-    let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, Some(&mut res));
-
-    // Windows 11 24H2+: the wallpaper WorkerW is a child of Progman; sit between it and the icons.
-    // Older: a top-level WorkerW (the one without the icons) hosts the wallpaper.
-    // "Insert after X" means *below* X, so we go right under the icons (DefView), which puts us
-    // above the wallpaper WorkerW below it.
-    let (parent, after) = if FindWindowExW(Some(progman), None, w!("WorkerW"), None).is_ok() {
-        (progman, FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), None).ok())
-    } else {
-        let mut cur: Option<HWND> = None;
-        let mut icons = None;
-        while let Ok(h) = FindWindowExW(None, cur, w!("WorkerW"), None) {
-            if FindWindowExW(Some(h), None, w!("SHELLDLL_DefView"), None).is_ok() {
-                icons = Some(h);
-                break;
-            }
-            cur = Some(h);
-        }
-        (FindWindowExW(None, icons, w!("WorkerW"), None).ok()?, None)
-    };
-
-    SetParent(hwnd, Some(parent)).ok()?;
-    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-    SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !(WS_POPUP.0 as isize)) | WS_CHILD.0 as isize);
-    let _ = SetWindowPos(
-        hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-    );
-    let mut p = screen;
-    let _ = ScreenToClient(parent, &mut p);
-    Some(p)
 }
 
 // ---------------------------------------------------------------- application
@@ -510,7 +462,7 @@ fn main() {
             path,
             stamp: None,
             lang: Lang::En,
-            layer: Layer::Desktop,
+            layer: Layer::Bottom,
             engine: empty,
             gfx,
             widgets: Vec::new(),

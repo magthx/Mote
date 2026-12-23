@@ -3,7 +3,7 @@
 
 [general]
 language = "auto"      # auto | en | es | zh
-layer = "desktop"      # desktop | bottom | top
+layer = "bottom"       # bottom: under all windows | top: over all windows
 
 # --- Data sources ---------------------------------------------------------
 # Each measure updates on its own schedule; Mote sleeps in between.

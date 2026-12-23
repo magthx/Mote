@@ -66,10 +66,10 @@ All measures accept `format` (a template containing `{v}`, except `time`), `inte
 ```toml
 [general]
 language = "auto"   # auto | en | es | zh
-layer = "desktop"   # desktop | bottom | top
+layer = "bottom"    # bottom | top
 ```
 
-`desktop` attaches widgets to the desktop, above the wallpaper and below the icons, so they stay visible when you use Show Desktop. If Windows does not allow it, Mote falls back to `bottom` (below all windows). Use `top` to keep widgets above other windows.
+`bottom` (the default) keeps widgets directly above the desktop and below every other window, so they never get in the way and are visible whenever the desktop is, including after Show Desktop. `top` keeps them above other windows.
 
 ## Performance
 
@@ -98,7 +98,7 @@ The binary is `target/release/mote.exe`.
 ## Limitations
 
 - Windows 10 and 11 only.
-- Desktop attachment depends on the shell layout of your Windows build. If widgets do not appear, set `layer = "bottom"`.
+- Widgets live on the desktop, so a full-screen app or game covers them, as it covers the desktop itself. Use `layer = "top"` if you want them over such windows.
 - No plugins, images or animations. This is deliberate.
 
 ## License
