@@ -16,9 +16,9 @@ anchor = "center"
 y = -40
 width = 700
 height = 200
-font = "Segoe UI Light"
+font = "Julius Sans One"
 size = 120
-color = "#F4E6D3"
+color = "#FFFFFF"
 align = "center"
 text = "{days}"
 

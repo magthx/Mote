@@ -59,7 +59,9 @@ All measures accept `format` (a template containing `{v}`, except `time`), `inte
 
 ### Widgets
 
-`type` is `text` (default) or `bar` (filled according to the `source` measure's ratio). Position with `anchor` (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`), `x`, `y`, and `monitor`. Style with `font`, `size`, `weight`, `color` (`#RRGGBB` or `#RRGGBBAA`), `opacity`, `align`, `spacing`, `uppercase`, `shadow`. Sizes are in pixels at 100% scaling and follow each monitor's DPI.
+Weather: a `weather` measure with `city` (`"Lima"` or `"Santiago, CL"`), `unit` (`celsius`/`fahrenheit`) and a `format` using `{icon} {temp} {desc} {city} {high} {low}`. [Weather data by Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0); its free API is for non-commercial use.
+
+`type` is `text` (default), `bar` (filled according to the `source` measure's ratio) or `calendar` (current month, `accent` colors its name and today). Position with `anchor` (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`), `x`, `y`, and `monitor`. Style with `font`, `size`, `weight`, `color` (`#RRGGBB` or `#RRGGBBAA`), `opacity`, `align`, `spacing`, `uppercase`, `shadow`. [Julius Sans One](assets/JuliusSansOne-OFL.txt) (SIL OFL 1.1) is bundled. Sizes are in pixels at 100% scaling and follow each monitor's DPI.
 
 ### General
 

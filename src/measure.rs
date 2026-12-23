@@ -2,6 +2,8 @@
 //! The engine only does work when something is due, and tells the caller when to wake up next.
 
 use crate::config::{Kind, MeasureCfg};
+use crate::i18n::Lang;
+use crate::weather;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,6 +71,22 @@ fn weeks_in_year(y: i32) -> u32 {
     } else {
         52
     }
+}
+
+/// (blank cells before day 1, days in the month), for a Monday-first grid.
+pub fn month_grid(t: &Dt) -> (u32, u32) {
+    let first = Dt { d: 1, ..*t };
+    let next = if t.mo == 12 { days_from_civil(t.y + 1, 1, 1) } else { days_from_civil(t.y, t.mo + 1, 1) };
+    (first.iso_weekday() - 1, (next - first.days()) as u32)
+}
+
+pub struct Month {
+    pub title: String,
+    /// Monday first.
+    pub weekdays: [String; 7],
+    pub offset: u32,
+    pub len: u32,
+    pub today: u32,
 }
 
 /// Parses `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD HH:MM`.
@@ -233,6 +251,7 @@ pub fn calc(expr: &str, lookup: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
 
 enum State {
     None,
+    Waiting,
     Cpu { idle: u64, total: u64 },
     Net { bytes: u64, at: u64 },
 }
@@ -264,7 +283,7 @@ impl Engine {
                     Kind::Cpu | Kind::Network => 2000,
                     Kind::Memory | Kind::File => 5000,
                     Kind::Battery => 30_000,
-                    Kind::Disk | Kind::Uptime | Kind::Countdown => 60_000,
+                    Kind::Disk | Kind::Uptime | Kind::Countdown | Kind::Weather => 60_000,
                     Kind::Calc => u64::MAX,
                 });
                 let m = Measure {
@@ -280,6 +299,23 @@ impl Engine {
         let mut e = Engine { measures, locale: locale.map(str::to_owned) };
         e.update(now_ms());
         e
+    }
+
+    pub fn month(&self) -> Month {
+        let now = sys::local_now();
+        let locale = self.locale.as_deref();
+        let (offset, len) = month_grid(&now);
+        Month {
+            title: sys::name(Name::MonthLong, &now, locale),
+            // 2024-01-01 was a Monday.
+            weekdays: std::array::from_fn(|i| {
+                let day = Dt { y: 2024, mo: 1, d: 1 + i as u32, h: 0, mi: 0, s: 0 };
+                sys::name(Name::DayShort, &day, locale).trim_end_matches('.').to_string()
+            }),
+            offset,
+            len,
+            today: now.d,
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
@@ -327,7 +363,9 @@ impl Engine {
             changed |= v != m.value;
             m.value = v;
             // Time measures line up with the wall clock so the minute changes exactly on the minute.
-            m.due = if m.cfg.kind == Kind::Time {
+            m.due = if matches!(m.state, State::Waiting) {
+                now + 500 // a request is running: look again soon
+            } else if m.cfg.kind == Kind::Time {
                 now + (m.interval_ms - wall % m.interval_ms) + 20
             } else {
                 now + m.interval_ms
@@ -363,6 +401,21 @@ fn compute(m: &mut Measure, local: &Dt, locale: Option<&str>, now: u64) -> Value
             Value { text: format_time(c.format.as_deref().unwrap_or("%H:%M"), local, &names), ..Default::default() }
         }
         Kind::Countdown => countdown(c, local),
+        Kind::Weather => {
+            let lang = Lang::resolve(locale.unwrap_or("auto"));
+            let Some(city) = c.city.as_deref().filter(|s| !s.trim().is_empty()) else {
+                return Value { text: lang.strings().set_city.into(), ..Default::default() };
+            };
+            let (data, busy) = weather::get(city, c.unit.as_deref() == Some("fahrenheit"), lang);
+            m.state = if busy && data.is_none() { State::Waiting } else { State::None };
+            match data {
+                Some(w) => {
+                    let text = weather::format(c.format.as_deref().unwrap_or("{icon}  {temp}  {desc}"), &w, lang);
+                    Value { text, num: w.temp, ratio: 0.0 }
+                }
+                None => Value { text: if busy { "…" } else { lang.strings().no_weather }.into(), ..Default::default() },
+            }
+        }
         Kind::Cpu => {
             let (idle, total) = sys::cpu_times();
             let pct = match m.state {
@@ -557,6 +610,14 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn month_grids() {
+        let g = |s| month_grid(&parse_dt(s).unwrap());
+        assert_eq!(g("2026-12-23"), (1, 31)); // starts on Tuesday
+        assert_eq!(g("2028-02-10"), (1, 29)); // leap year
+        assert_eq!(g("2026-06-01"), (0, 30)); // starts on Monday
+    }
 
     fn en(n: Name, t: &Dt) -> String {
         const D: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

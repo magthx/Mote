@@ -50,6 +50,7 @@ pub enum Kind {
     Uptime,
     File,
     Calc,
+    Weather,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -69,7 +70,9 @@ pub struct MeasureCfg {
     pub path: Option<String>,
     /// calc: `a + b`, `a - b`, `a * b` or `a / b`; operands are measure names or numbers.
     pub expr: Option<String>,
-    /// memory/disk: percent | used | free | total. countdown: days | hours | full.
+    /// weather: `City` or `City, CC`.
+    pub city: Option<String>,
+    /// weather: celsius | fahrenheit. memory/disk: percent | used | free | total. countdown: days | hours | full.
     pub unit: Option<String>,
     /// network: down | up.
     pub dir: Option<String>,
@@ -84,6 +87,7 @@ impl Default for MeasureCfg {
             kind: Kind::Time,
             format: None,
             target: None,
+            city: None,
             start: None,
             drive: None,
             path: None,
@@ -101,6 +105,8 @@ impl Default for MeasureCfg {
 pub enum WKind {
     Text,
     Bar,
+    /// Current month, weeks starting on Monday, today circled.
+    Calendar,
 }
 
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +162,8 @@ pub struct WidgetCfg {
     /// bar: background color and corner radius.
     pub track: String,
     pub radius: f32,
+    /// calendar: month name and today.
+    pub accent: String,
 }
 
 impl Default for WidgetCfg {
@@ -182,6 +190,7 @@ impl Default for WidgetCfg {
             shadow: true,
             track: "#FFFFFF30".into(),
             radius: 4.0,
+            accent: "#9FD3AC".into(),
         }
     }
 }

@@ -8,6 +8,14 @@ layer = "bottom"       # bottom: under all windows | top: over all windows
 # --- Data sources ---------------------------------------------------------
 # Each measure updates on its own schedule; Mote sleeps in between.
 
+[measure.hour]
+type = "time"
+format = "%H"
+
+[measure.minute]
+type = "time"
+format = "%M"
+
 [measure.day]
 type = "time"
 format = "%A"
@@ -16,9 +24,12 @@ format = "%A"
 type = "time"
 format = "%e %B %Y"
 
-[measure.week]
-type = "time"
-format = "W%V"
+# Weather (Open-Meteo): write your city here or in Settings > Measures > weather.
+# Only the city name is sent, and only while this is filled in.
+[measure.weather]
+type = "weather"
+city = ""              # e.g. "Lima" or "Santiago, CL"
+format = "{icon}  {temp}  {desc}\n{city}  ·  ↑ {high}  ↓ {low}"
 
 [measure.cpu]
 type = "cpu"
@@ -26,46 +37,204 @@ type = "cpu"
 [measure.ram]
 type = "memory"
 
+[measure.disk]
+type = "disk"
+drive = "C:\\"
+unit = "percent"
+
+[measure.down]
+type = "network"
+dir = "down"
+
+[measure.up]
+type = "network"
+dir = "up"
+
 # --- Widgets ----------------------------------------------------------------
 # anchor + x/y place a widget relative to the screen; width/height are in pixels at 100% scaling.
+# "Julius Sans One" ships inside Mote; any installed font works too.
 
-[widget.day]
-anchor = "top-right"
-x = -64
-y = 56
-width = 720
-height = 120
-font = "Segoe UI Light"
-size = 72
-color = "#FFF4E6"
+# Clock: two widgets meeting at the centre of the screen, so each can have its own color.
+
+[widget.hour]
+anchor = "top"
+x = -250
+y = 70
+width = 500
+height = 230
+font = "Julius Sans One"
+size = 220
+color = "#FFFFFF"
 align = "right"
-spacing = 6
-uppercase = true
-text = "{day}"
+text = "{hour}"
+
+[widget.minute]
+anchor = "top"
+x = 250
+y = 70
+width = 500
+height = 230
+font = "Julius Sans One"
+size = 220
+color = "#9FD3AC"
+align = "left"
+text = "{minute}"
 
 [widget.date]
-anchor = "top-right"
-x = -64
-y = 172
-width = 720
-height = 44
-font = "Segoe UI"
-size = 20
-color = "#FFD9A8"
-align = "right"
-spacing = 2
-text = "{date}  ·  {week}"
+anchor = "top"
+x = 0
+y = 300
+width = 900
+height = 48
+font = "Segoe UI Light"
+size = 30
+color = "#FFFFFF"
+align = "center"
+text = "{day}  |  {date}"
 
-[widget.system]
+# Weather, under the date
+[widget.weather]
+anchor = "top"
+x = 0
+y = 362
+width = 900
+height = 72
+font = "Segoe UI Light"
+size = 20
+color = "#FFFFFF"
+align = "center"
+text = "{weather}"
+
+# Calendar
+
+[widget.calendar]
 anchor = "top-right"
-x = -64
-y = 226
-width = 720
-height = 36
+x = -40
+y = 40
+width = 294
+height = 270
+type = "calendar"
 font = "Segoe UI"
-size = 14
-color = "#FFF4E6"
-opacity = 0.9
+size = 13
+color = "#FFFFFF"
+accent = "#9FD3AC"
+
+# System panel: label, value and a thin bar per metric.
+
+[widget.cpu_label]
+anchor = "bottom-right"
+x = -40
+y = -116
+width = 260
+height = 22
+font = "Segoe UI"
+size = 13
+color = "#FFFFFF"
+text = "CPU"
+
+[widget.cpu_value]
+anchor = "bottom-right"
+x = -40
+y = -116
+width = 260
+height = 22
+font = "Segoe UI"
+size = 13
+color = "#FFFFFF"
 align = "right"
-spacing = 1
-text = "CPU {cpu}   RAM {ram}"
+text = "{cpu}"
+
+[widget.cpu_bar]
+anchor = "bottom-right"
+x = -40
+y = -114
+width = 260
+height = 2
+type = "bar"
+source = "cpu"
+color = "#9FD3AC"
+track = "#FFFFFF30"
+radius = 1
+
+[widget.ram_label]
+anchor = "bottom-right"
+x = -40
+y = -82
+width = 260
+height = 22
+font = "Segoe UI"
+size = 13
+color = "#FFFFFF"
+text = "RAM"
+
+[widget.ram_value]
+anchor = "bottom-right"
+x = -40
+y = -82
+width = 260
+height = 22
+font = "Segoe UI"
+size = 13
+color = "#FFFFFF"
+align = "right"
+text = "{ram}"
+
+[widget.ram_bar]
+anchor = "bottom-right"
+x = -40
+y = -80
+width = 260
+height = 2
+type = "bar"
+source = "ram"
+color = "#9FD3AC"
+track = "#FFFFFF30"
+radius = 1
+
+[widget.disk_label]
+anchor = "bottom-right"
+x = -40
+y = -48
+width = 260
+height = 22
+font = "Segoe UI"
+size = 13
+color = "#FFFFFF"
+text = "C:"
+
+[widget.disk_value]
+anchor = "bottom-right"
+x = -40
+y = -48
+width = 260
+height = 22
+font = "Segoe UI"
+size = 13
+color = "#FFFFFF"
+align = "right"
+text = "{disk}"
+
+[widget.disk_bar]
+anchor = "bottom-right"
+x = -40
+y = -46
+width = 260
+height = 2
+type = "bar"
+source = "disk"
+color = "#9FD3AC"
+track = "#FFFFFF30"
+radius = 1
+
+[widget.network]
+anchor = "bottom-right"
+x = -40
+y = -16
+width = 260
+height = 22
+font = "Segoe UI"
+size = 12
+color = "#FFFFFF"
+opacity = 0.75
+align = "right"
+text = "↓ {down}     ↑ {up}"

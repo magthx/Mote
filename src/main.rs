@@ -4,6 +4,7 @@ mod config;
 mod i18n;
 mod measure;
 mod render;
+mod weather;
 
 use config::{Anchor, Config, Layer, WKind, WidgetCfg};
 use i18n::{Lang, Strings};
@@ -18,6 +19,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -25,14 +27,18 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WM_TRAY: u32 = WM_APP + 1;
 const T_TICK: usize = 1;
 const T_RELOAD: usize = 2;
+const T_ZORDER: usize = 4;
+const ZDELAYS: [u32; 4] = [10, 30, 100, 300]; // ms: Progman is raised a moment after the focus event
 const ID_RELOAD: usize = 1;
 const ID_OPEN: usize = 2;
 const ID_QUIT: usize = 3;
+const ID_SETTINGS: usize = 4;
 const CLASS: PCWSTR = w!("MoteWindow");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static CONTROL: Cell<isize> = const { Cell::new(0) };
+    static ZSTEP: Cell<usize> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -155,11 +161,14 @@ impl Widget {
                 let t = engine.render(&c.text);
                 (if c.uppercase { t.to_uppercase() } else { t }, 0.0)
             }
+            WKind::Calendar => (String::new(), 0.0),
             WKind::Bar => {
                 (String::new(), c.source.as_deref().and_then(|s| engine.get(s)).map_or(0.0, |v| v.ratio))
             }
         };
-        let key = format!("{text}\u{1}{ratio:.3}");
+        let month = (c.kind == WKind::Calendar).then(|| engine.month());
+        let day = month.as_ref().map_or(0, |m| m.today);
+        let key = format!("{text}\u{1}{ratio:.3}\u{1}{day}{}", month.as_ref().map_or("", |m| &m.title));
         if !force && key == self.last {
             return;
         }
@@ -177,6 +186,8 @@ impl Widget {
             shadow: c.shadow,
             track: config::color(&c.track),
             radius: c.radius * s,
+            accent: config::color(&c.accent),
+            month: month.as_ref(),
         };
         if self.surface.draw(gfx, &spec).is_ok() && self.present().is_ok() {
             self.last = key;
@@ -184,9 +195,38 @@ impl Widget {
     }
 }
 
+/// Showing the desktop raises Progman over the widgets: put them back whenever focus moves.
+unsafe extern "system" fn on_focus(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    // Progman is raised just after the event, so re-place now and once more shortly after.
+    replace_bottom();
+    ZSTEP.with(|z| z.set(0));
+    with_app(|a| unsafe { SetTimer(Some(a.control), T_ZORDER, ZDELAYS[0], None) });
+}
+
+fn replace_bottom() {
+    with_app(|a| {
+        if a.layer == Layer::Bottom {
+            for wd in &a.widgets {
+                place_top_level(wd.hwnd, Layer::Bottom);
+            }
+        }
+    });
+}
+
 fn place_top_level(hwnd: HWND, layer: Layer) {
-    let after = if layer == Layer::Top { HWND_TOPMOST } else { HWND_BOTTOM };
     unsafe {
+        // HWND_BOTTOM would put the widget under Progman, which paints the wallpaper: invisible.
+        // SetWindowPos inserts *behind* its anchor, so anchor on the window above Progman
+        // (HWND_TOP if there is none): over wallpaper and icons, under every app window.
+        let after = match (layer, FindWindowW(w!("Progman"), PCWSTR::null())) {
+            (Layer::Top, _) => HWND_TOPMOST,
+            (_, Ok(p)) => match GetWindow(p, GW_HWNDPREV) {
+                Ok(above) if above == hwnd => return,
+                Ok(above) => above,
+                Err(_) => HWND_TOP,
+            },
+            _ => HWND_BOTTOM,
+        };
         let _ = SetWindowPos(hwnd, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
@@ -309,10 +349,19 @@ fn changed_on_disk(app: &App) -> bool {
     std::fs::metadata(&app.path).and_then(|m| m.modified()).ok() != app.stamp
 }
 
+/// Launches mote-settings.exe from next to this exe (a separate process: zero cost while closed).
+fn open_settings() {
+    let exe = std::env::current_exe().unwrap_or_default().with_file_name("mote-settings.exe");
+    unsafe {
+        let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(exe.as_os_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
 fn show_menu(hwnd: HWND) {
     let Some(s) = with_app(|a| a.strings()) else { return };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, &HSTRING::from(s.settings));
         let _ = AppendMenuW(menu, MF_STRING, ID_RELOAD, &HSTRING::from(s.reload));
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, &HSTRING::from(s.open_config));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -324,6 +373,7 @@ fn show_menu(hwnd: HWND) {
         let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), hwnd, None).0 as usize;
         let _ = DestroyMenu(menu);
         match cmd {
+            ID_SETTINGS => open_settings(),
             ID_RELOAD => {
                 with_app(|a| a.load());
             }
@@ -349,6 +399,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 T_TICK => {
                     with_app(|a| a.tick());
                 }
+                T_ZORDER => unsafe {
+                    replace_bottom();
+                    let i = ZSTEP.with(|z| { z.set(z.get() + 1); z.get() });
+                    match ZDELAYS.get(i) {
+                        Some(&d) => { SetTimer(Some(hwnd), T_ZORDER, d, None); }
+                        None => { let _ = KillTimer(Some(hwnd), T_ZORDER); }
+                    }
+                },
                 T_RELOAD => unsafe {
                     let _ = KillTimer(Some(hwnd), T_RELOAD);
                     with_app(|a| {
@@ -362,8 +420,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             LRESULT(0)
         }
         WM_TRAY if is_control => {
-            if matches!(lp.0 as u32 & 0xFFFF, WM_RBUTTONUP | WM_CONTEXTMENU) {
-                show_menu(hwnd);
+            match lp.0 as u32 & 0xFFFF {
+                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
+                WM_LBUTTONDBLCLK => open_settings(),
+                _ => {}
             }
             LRESULT(0)
         }
@@ -470,6 +530,7 @@ fn main() {
             error: None,
         };
         app.tray(NIM_ADD);
+        let _ = SetWinEventHook(0x3, 0x17, None, Some(on_focus), 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, out of context
         APP.with(|c| *c.borrow_mut() = Some(app));
         with_app(|a| a.load());
 

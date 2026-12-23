@@ -11,10 +11,13 @@ pub enum Lang {
 
 #[derive(Clone, Copy)]
 pub struct Strings {
+    pub settings: &'static str,
     pub reload: &'static str,
     pub open_config: &'static str,
     pub quit: &'static str,
     pub config_error: &'static str,
+    pub set_city: &'static str,
+    pub no_weather: &'static str,
 }
 
 impl Lang {
@@ -48,22 +51,31 @@ impl Lang {
     pub fn strings(self) -> Strings {
         match self {
             Lang::En => Strings {
+                settings: "Settings",
                 reload: "Reload",
                 open_config: "Open configuration",
                 quit: "Quit",
                 config_error: "Configuration error",
+                set_city: "Weather: set your city in Settings",
+                no_weather: "Weather unavailable",
             },
             Lang::Es => Strings {
+                settings: "Ajustes",
                 reload: "Recargar",
                 open_config: "Abrir configuración",
                 quit: "Salir",
                 config_error: "Error de configuración",
+                set_city: "Clima: pon tu ciudad en Ajustes",
+                no_weather: "Clima no disponible",
             },
             Lang::Zh => Strings {
+                settings: "设置",
                 reload: "重新加载",
                 open_config: "打开配置文件",
                 quit: "退出",
                 config_error: "配置错误",
+                set_city: "天气：请在设置中填写城市",
+                no_weather: "无法获取天气",
             },
         }
     }
