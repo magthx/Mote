@@ -19,11 +19,15 @@ pub struct General {
     /// auto | en | es | zh
     pub language: String,
     pub layer: Layer,
+    /// true: widgets ignore the mouse. false: drag them to move, right-click for their menu.
+    pub locked: bool,
+    /// Dark ink over bright parts of the wallpaper.
+    pub adaptive: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        General { language: "auto".into(), layer: Layer::Bottom }
+        General { language: "auto".into(), layer: Layer::Bottom, adaptive: true, locked: false }
     }
 }
 
@@ -51,6 +55,8 @@ pub enum Kind {
     File,
     Calc,
     Weather,
+    /// What is playing: `format` takes `{title}` and `{artist}`.
+    Media,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -137,6 +143,11 @@ pub struct WidgetCfg {
     #[serde(rename = "type")]
     pub kind: WKind,
     pub enabled: bool,
+    /// Program, folder or URL opened on click, with `args`.
+    pub action: String,
+    pub args: String,
+    /// Skin this widget belongs to: moved, loaded and unloaded together.
+    pub group: String,
     /// Text template. `{name}` is replaced by the measure called `name`.
     pub text: String,
     /// bar: measure whose ratio fills the bar.
@@ -159,6 +170,8 @@ pub struct WidgetCfg {
     pub spacing: f32,
     pub uppercase: bool,
     pub shadow: bool,
+    /// Panel drawn behind the widget (empty = none). Rounded by `radius`.
+    pub background: String,
     /// bar: background color and corner radius.
     pub track: String,
     pub radius: f32,
@@ -171,6 +184,9 @@ impl Default for WidgetCfg {
         WidgetCfg {
             kind: WKind::Text,
             enabled: true,
+            action: String::new(),
+            args: String::new(),
+            group: String::new(),
             text: String::new(),
             source: None,
             anchor: Anchor::TopLeft,
@@ -188,10 +204,29 @@ impl Default for WidgetCfg {
             spacing: 0.0,
             uppercase: false,
             shadow: true,
+            background: String::new(),
             track: "#FFFFFF30".into(),
             radius: 4.0,
             accent: "#9FD3AC".into(),
         }
+    }
+}
+
+impl Anchor {
+    /// Top-left corner of a `w` x `h` box on an `aw` x `ah` area, before the x/y offsets.
+    pub fn origin(self, (w, h): (i32, i32), (aw, ah): (i32, i32)) -> (i32, i32) {
+        use Anchor::*;
+        let x = match self {
+            TopLeft | Left | BottomLeft => 0,
+            Top | Center | Bottom => (aw - w) / 2,
+            TopRight | Right | BottomRight => aw - w,
+        };
+        let y = match self {
+            TopLeft | Top | TopRight => 0,
+            Left | Center | Right => (ah - h) / 2,
+            BottomLeft | Bottom | BottomRight => ah - h,
+        };
+        (x, y)
     }
 }
 

@@ -1,17 +1,21 @@
 #![windows_subsystem = "windows"]
 
 mod config;
+mod contrast;
 mod i18n;
 mod measure;
+mod media;
 mod render;
+mod skins;
 mod weather;
 
-use config::{Anchor, Config, Layer, WKind, WidgetCfg};
+use contrast::Backdrop;
+use config::{Config, Layer, WidgetCfg};
 use i18n::{Lang, Strings};
 use measure::{now_ms, Engine};
-use render::{Gfx, Spec, Surface};
+use render::{Content, Gfx, Surface};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use windows::core::{w, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -21,6 +25,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -28,11 +33,16 @@ const WM_TRAY: u32 = WM_APP + 1;
 const T_TICK: usize = 1;
 const T_RELOAD: usize = 2;
 const T_ZORDER: usize = 4;
+const T_WALLPAPER: usize = 5;
 const ZDELAYS: [u32; 4] = [10, 30, 100, 300]; // ms: Progman is raised a moment after the focus event
 const ID_RELOAD: usize = 1;
 const ID_OPEN: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_SETTINGS: usize = 4;
+const ID_UNLOAD: usize = 5;
+const ID_LOCK: usize = 6;
+const ID_LAYOUT: usize = 100; // + index in skins::list
+const ID_SKIN: usize = 1000; // + index in skins::modules
 const CLASS: PCWSTR = w!("MoteWindow");
 
 thread_local! {
@@ -40,6 +50,8 @@ thread_local! {
     static CONTROL: Cell<isize> = const { Cell::new(0) };
     static ZSTEP: Cell<usize> = const { Cell::new(0) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    /// Skin being dragged and where the cursor was when it started.
+    static DRAG: RefCell<Option<(String, POINT)>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the app unless it is already borrowed (e.g. a message arriving mid-reload).
@@ -49,6 +61,7 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 struct Monitor {
     rect: RECT,
+    full: RECT,
     dpi: u32,
     primary: bool,
 }
@@ -60,7 +73,7 @@ fn monitors() -> Vec<Monitor> {
         if GetMonitorInfoW(hm, &mut mi).as_bool() {
             let (mut dx, mut dy) = (96, 96);
             let _ = GetDpiForMonitor(hm, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            list.push(Monitor { rect: mi.rcWork, dpi: dx, primary: mi.dwFlags & 1 != 0 });
+            list.push(Monitor { rect: mi.rcWork, full: mi.rcMonitor, dpi: dx, primary: mi.dwFlags & 1 != 0 });
         }
         TRUE
     }
@@ -70,7 +83,8 @@ fn monitors() -> Vec<Monitor> {
     }
     list.sort_by_key(|m| !m.primary);
     if list.is_empty() {
-        list.push(Monitor { rect: RECT { left: 0, top: 0, right: 1280, bottom: 720 }, dpi: 96, primary: true });
+        let r = RECT { left: 0, top: 0, right: 1280, bottom: 720 };
+        list.push(Monitor { rect: r, full: r, dpi: 96, primary: true });
     }
     list
 }
@@ -84,7 +98,11 @@ struct Widget {
     scale: f32,
     dst: POINT,
     size: SIZE,
+    /// Full rectangle of the monitor, to find the wallpaper behind the widget.
+    screen: RECT,
     last: String,
+    group: String,
+    locked: bool,
 }
 
 impl Drop for Widget {
@@ -96,25 +114,20 @@ impl Drop for Widget {
 }
 
 impl Widget {
-    fn create(gfx: &Gfx, cfg: &WidgetCfg, layer: Layer, mons: &[Monitor]) -> windows::core::Result<Widget> {
+    fn create(gfx: &Gfx, name: &str, cfg: &WidgetCfg, layer: Layer, locked: bool, mons: &[Monitor]) -> windows::core::Result<Widget> {
         let mon = mons.get(cfg.monitor).unwrap_or(&mons[0]);
         let scale = mon.dpi as f32 / 96.0;
         let px = |v: f32| (v * scale).round() as i32;
         let (ww, wh) = (px(cfg.width as f32).max(1), px(cfg.height as f32).max(1));
         let r = mon.rect;
-        let x = match cfg.anchor {
-            Anchor::TopLeft | Anchor::Left | Anchor::BottomLeft => r.left,
-            Anchor::Top | Anchor::Center | Anchor::Bottom => r.left + (r.right - r.left - ww) / 2,
-            _ => r.right - ww,
-        } + px(cfg.x as f32);
-        let y = match cfg.anchor {
-            Anchor::TopLeft | Anchor::Top | Anchor::TopRight => r.top,
-            Anchor::Left | Anchor::Center | Anchor::Right => r.top + (r.bottom - r.top - wh) / 2,
-            _ => r.bottom - wh,
-        } + px(cfg.y as f32);
+        let (ax, ay) = cfg.anchor.origin((ww, wh), (r.right - r.left, r.bottom - r.top));
+        let (x, y) = (r.left + ax + px(cfg.x as f32), r.top + ay + px(cfg.y as f32));
 
         unsafe {
-            let mut ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if locked && cfg.action.is_empty() {
+                ex |= WS_EX_TRANSPARENT; // click-through
+            }
             if layer == Layer::Top {
                 ex |= WS_EX_TOPMOST; // set at creation: more reliable than SetWindowPos afterwards
             }
@@ -129,7 +142,10 @@ impl Widget {
                 scale,
                 dst: POINT { x, y },
                 size: SIZE { cx: ww, cy: wh },
+                screen: mon.full,
                 last: String::new(),
+                group: if cfg.group.is_empty() { name.to_string() } else { cfg.group.clone() },
+                locked,
             };
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             // After showing: placing a hidden window in the z-order is not reliable.
@@ -154,42 +170,21 @@ impl Widget {
     }
 
     /// Draws and presents if what is shown changed (or `force`).
-    fn refresh(&mut self, gfx: &Gfx, engine: &Engine, force: bool) {
-        let c = &self.cfg;
-        let (text, ratio) = match c.kind {
-            WKind::Text => {
-                let t = engine.render(&c.text);
-                (if c.uppercase { t.to_uppercase() } else { t }, 0.0)
-            }
-            WKind::Calendar => (String::new(), 0.0),
-            WKind::Bar => {
-                (String::new(), c.source.as_deref().and_then(|s| engine.get(s)).map_or(0.0, |v| v.ratio))
-            }
-        };
-        let month = (c.kind == WKind::Calendar).then(|| engine.month());
-        let day = month.as_ref().map_or(0, |m| m.today);
-        let key = format!("{text}\u{1}{ratio:.3}\u{1}{day}{}", month.as_ref().map_or("", |m| &m.title));
+    fn refresh(&mut self, gfx: &Gfx, engine: &Engine, backdrop: Option<&Backdrop>, force: bool) {
+        let content = Content::new(&self.cfg, engine);
+        let key = content.key();
         if !force && key == self.last {
             return;
         }
-        let s = self.scale;
-        let spec = Spec {
-            kind: c.kind,
-            text: &text,
-            ratio,
-            font: &c.font,
-            size: c.size * s,
-            weight: c.weight,
-            color: config::color(&c.color),
-            align: c.align,
-            spacing: c.spacing * s,
-            shadow: c.shadow,
-            track: config::color(&c.track),
-            radius: c.radius * s,
-            accent: config::color(&c.accent),
-            month: month.as_ref(),
-        };
-        if self.surface.draw(gfx, &spec).is_ok() && self.present().is_ok() {
+        let m = self.screen;
+        let (left, top) = (self.dst.x - m.left, self.dst.y - m.top);
+        let behind = backdrop.map(|b| move |x, y| b.at(left + x, top + y, m.right - m.left, m.bottom - m.top));
+        let behind = behind.as_ref().map(|f| f as &dyn Fn(i32, i32) -> f32);
+        let painted = self.surface.paint(gfx, &self.cfg, self.scale, &content, behind).is_ok();
+        if !self.locked || !self.cfg.action.is_empty() {
+            self.surface.make_grabbable();
+        }
+        if painted && self.present().is_ok() {
             self.last = key;
         }
     }
@@ -242,6 +237,7 @@ struct App {
     engine: Engine,
     gfx: Gfx,
     widgets: Vec<Widget>,
+    backdrop: Option<Backdrop>,
     icon: HICON,
     error: Option<String>,
 }
@@ -281,10 +277,11 @@ impl App {
         self.engine = Engine::new(&cfg.measure, Lang::locale_for(&cfg.general.language));
         self.widgets.clear();
         let mons = monitors();
-        for wc in cfg.widget.values().filter(|w| w.enabled) {
-            match Widget::create(&self.gfx, wc, self.layer, &mons) {
+        self.backdrop = if cfg.general.adaptive { Backdrop::load() } else { None };
+        for (name, wc) in cfg.widget.iter().filter(|(_, w)| w.enabled) {
+            match Widget::create(&self.gfx, name, wc, self.layer, cfg.general.locked, &mons) {
                 Ok(mut wd) => {
-                    wd.refresh(&self.gfx, &self.engine, true);
+                    wd.refresh(&self.gfx, &self.engine, self.backdrop.as_ref(), true);
                     self.widgets.push(wd);
                 }
                 Err(e) => self.error = Some(e.message()),
@@ -293,10 +290,45 @@ impl App {
         self.schedule();
     }
 
+    fn widget(&self, hwnd: HWND) -> Option<&Widget> {
+        self.widgets.iter().find(|w| w.hwnd == hwnd)
+    }
+
+    /// Moves every widget of `group` by (dx, dy) screen pixels from its saved position.
+    fn drag(&self, group: &str, dx: i32, dy: i32) {
+        for wd in self.widgets.iter().filter(|w| w.group == group) {
+            unsafe {
+                let _ = SetWindowPos(wd.hwnd, None, wd.dst.x + dx, wd.dst.y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    /// Ends a drag: writes the new position without reloading (the windows are already there).
+    fn drop_at(&mut self, group: &str, dx: i32, dy: i32) {
+        let Some(scale) = self.widgets.iter().find(|w| w.group == group).map(|w| w.scale) else { return };
+        let (lx, ly) = ((dx as f32 / scale).round() as i64, (dy as f32 / scale).round() as i64);
+        let saved = std::fs::read_to_string(&self.path)
+            .map_err(|e| e.to_string())
+            .and_then(|c| skins::shift(&c, group, lx, ly))
+            .and_then(|c| std::fs::write(&self.path, c).map_err(|e| e.to_string()));
+        if let Err(e) = saved {
+            self.drag(group, 0, 0);
+            self.error = Some(e);
+            self.tray(NIM_MODIFY);
+            return;
+        }
+        self.stamp = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        for wd in self.widgets.iter_mut().filter(|w| w.group == group) {
+            wd.dst.x += dx;
+            wd.dst.y += dy;
+            wd.refresh(&self.gfx, &self.engine, self.backdrop.as_ref(), true);
+        }
+    }
+
     fn tick(&mut self) {
         if self.engine.update(now_ms()) {
             for wd in &mut self.widgets {
-                wd.refresh(&self.gfx, &self.engine, false);
+                wd.refresh(&self.gfx, &self.engine, self.backdrop.as_ref(), false);
             }
         }
         self.schedule();
@@ -357,10 +389,61 @@ fn open_settings() {
     }
 }
 
-fn show_menu(hwnd: HWND) {
-    let Some(s) = with_app(|a| a.strings()) else { return };
+/// Rewrites the config with `f` and reloads. Errors end up in the tray tooltip.
+fn edit_config(f: impl FnOnce(&Path, String) -> Result<(), String>) {
+    with_app(|a| {
+        let text = std::fs::read_to_string(&a.path).unwrap_or_else(|_| config::DEFAULT_TOML.to_string());
+        match f(&a.path, text) {
+            Ok(()) => a.load(),
+            Err(e) => {
+                a.error = Some(e);
+                a.tray(NIM_MODIFY);
+            }
+        }
+    });
+}
+
+fn write_config(path: &Path, text: Result<String, String>) -> Result<(), String> {
+    std::fs::write(path, text?).map_err(|e| e.to_string())
+}
+
+fn run_action(hwnd: HWND) {
+    // Copied out: ShellExecute can pump messages, so the app must not stay borrowed.
+    let Some((action, args)) = with_app(|a| a.widget(hwnd).map(|w| (w.cfg.action.clone(), w.cfg.args.clone()))).flatten() else { return };
+    if !action.is_empty() {
+        unsafe {
+            let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(action), &HSTRING::from(args), PCWSTR::null(), SW_SHOWNORMAL);
+        }
+    }
+}
+
+/// Tray menu, or the menu of the skin that was right-clicked.
+fn show_menu(hwnd: HWND, skin: Option<String>) {
+    let Some((s, es, path)) = with_app(|a| (a.strings(), a.lang == Lang::Es, a.path.clone())) else { return };
+    let t = |es_text: &'static str, en_text: &'static str| HSTRING::from(if es { es_text } else { en_text });
+    let dir = path.parent().unwrap_or(&path).to_path_buf();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let (modules, layouts, loaded) = (skins::modules(&dir), skins::list(&dir), skins::loaded(&text));
+    let locked = config::parse(&text).is_ok_and(|c| c.general.locked);
+    let check = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
+        if let Some(name) = &skin {
+            let _ = AppendMenuW(menu, MF_STRING, ID_UNLOAD, &HSTRING::from(format!("{} {name}", if es { "Quitar" } else { "Unload" })));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        }
+        // Skins sit at the top level: one click toggles one.
+        for (i, (name, _)) in modules.iter().enumerate() {
+            let _ = AppendMenuW(menu, check(loaded.contains(name)), ID_SKIN + i, &HSTRING::from(name.as_str()));
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        if let Ok(sub) = CreatePopupMenu() {
+            for (i, layout) in layouts.iter().enumerate() {
+                let _ = AppendMenuW(sub, MF_STRING, ID_LAYOUT + i, &HSTRING::from(layout.file_stem().unwrap_or_default()));
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &t("Distribuciones", "Layouts")); // destroyed with `menu`
+        }
+        let _ = AppendMenuW(menu, check(locked), ID_LOCK, &t("Bloquear posiciones", "Lock positions"));
         let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, &HSTRING::from(s.settings));
         let _ = AppendMenuW(menu, MF_STRING, ID_RELOAD, &HSTRING::from(s.reload));
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, &HSTRING::from(s.open_config));
@@ -378,13 +461,27 @@ fn show_menu(hwnd: HWND) {
                 with_app(|a| a.load());
             }
             ID_OPEN => {
-                if let Some(p) = with_app(|a| a.path.clone()) {
-                    let arg = HSTRING::from(format!("\"{}\"", p.display()));
-                    let _ = ShellExecuteW(None, w!("open"), w!("notepad.exe"), &arg, PCWSTR::null(), SW_SHOWNORMAL);
-                }
+                let arg = HSTRING::from(format!("\"{}\"", path.display()));
+                let _ = ShellExecuteW(None, w!("open"), w!("notepad.exe"), &arg, PCWSTR::null(), SW_SHOWNORMAL);
             }
             ID_QUIT => {
                 let _ = DestroyWindow(hwnd);
+            }
+            ID_LOCK => edit_config(|p, c| write_config(p, skins::set_locked(&c, !locked))),
+            ID_UNLOAD => {
+                if let Some(name) = skin {
+                    edit_config(|p, c| write_config(p, skins::toggle(&c, &name, "")));
+                }
+            }
+            n if n >= ID_SKIN => {
+                if let Some((name, source)) = modules.get(n - ID_SKIN) {
+                    edit_config(|p, c| write_config(p, skins::toggle(&c, name, source)));
+                }
+            }
+            n if n >= ID_LAYOUT => {
+                if let Some(layout) = layouts.get(n - ID_LAYOUT) {
+                    edit_config(|p, _| skins::apply(p, layout).map_err(|e| e.to_string()));
+                }
             }
             _ => {}
         }
@@ -415,15 +512,68 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         }
                     });
                 },
+                T_WALLPAPER => unsafe {
+                    let _ = KillTimer(Some(hwnd), T_WALLPAPER);
+                    with_app(|a| a.resync());
+                },
                 _ => {}
             }
             LRESULT(0)
         }
+        // Broadcasts only reach top-level windows (the widgets), not the message-only control window.
+        WM_SETTINGCHANGE if !is_control && wp.0 as u32 == SPI_SETDESKWALLPAPER.0 => unsafe {
+            let control = HWND(CONTROL.with(Cell::get) as *mut _);
+            SetTimer(Some(control), T_WALLPAPER, 1000, None); // one reload for all widgets
+            LRESULT(0)
+        },
         WM_TRAY if is_control => {
             match lp.0 as u32 & 0xFFFF {
-                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd),
-                WM_LBUTTONDBLCLK => open_settings(),
+                WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd, None),
                 _ => {}
+            }
+            LRESULT(0)
+        }
+        // Widgets: drag to move the whole skin (unless locked), click to run the action, right-click for the menu.
+        WM_LBUTTONDOWN if !is_control => unsafe {
+            let group = with_app(|a| a.widget(hwnd).map(|w| w.group.clone())).flatten();
+            let mut at = POINT::default();
+            if let (Some(group), Ok(())) = (group, GetCursorPos(&mut at)) {
+                DRAG.set(Some((group, at)));
+                SetCapture(hwnd);
+            }
+            LRESULT(0)
+        },
+        WM_MOUSEMOVE | WM_LBUTTONUP if !is_control => unsafe {
+            let mut at = POINT::default();
+            if let (Some((group, from)), Ok(())) = (DRAG.with_borrow(Clone::clone), GetCursorPos(&mut at)) {
+                let (dx, dy) = (at.x - from.x, at.y - from.y);
+                let still = dx.abs() < 4 && dy.abs() < 4; // a click, not a drag
+                let locked = with_app(|a| a.widget(hwnd).is_some_and(|w| w.locked)).unwrap_or(true);
+                if msg == WM_MOUSEMOVE {
+                    if !still && !locked {
+                        with_app(|a| a.drag(&group, dx, dy));
+                    }
+                } else {
+                    DRAG.set(None);
+                    let _ = ReleaseCapture();
+                    if still {
+                        with_app(|a| a.drag(&group, 0, 0));
+                        run_action(hwnd);
+                    } else if !locked {
+                        with_app(|a| a.drop_at(&group, dx, dy));
+                    }
+                }
+            }
+            LRESULT(0)
+        },
+        WM_SETCURSOR if !is_control && with_app(|a| a.widget(hwnd).is_some_and(|w| !w.cfg.action.is_empty())) == Some(true) => unsafe {
+            SetCursor(LoadCursorW(None, IDC_HAND).ok());
+            LRESULT(1)
+        },
+        WM_RBUTTONUP if !is_control => {
+            let group = with_app(|a| a.widget(hwnd).map(|w| w.group.clone())).flatten();
+            if group.is_some() {
+                show_menu(HWND(CONTROL.with(Cell::get) as *mut _), group);
             }
             LRESULT(0)
         }
@@ -495,7 +645,7 @@ fn main() {
         }
 
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst, lpszClassName: CLASS, ..Default::default() };
+        let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: CLASS, ..Default::default() };
         RegisterClassW(&class);
         TASKBAR_CREATED.with(|c| c.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
 
@@ -526,6 +676,7 @@ fn main() {
             engine: empty,
             gfx,
             widgets: Vec::new(),
+            backdrop: None,
             icon: make_icon(),
             error: None,
         };

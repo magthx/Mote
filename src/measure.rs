@@ -3,6 +3,7 @@
 
 use crate::config::{Kind, MeasureCfg};
 use crate::i18n::Lang;
+use crate::media;
 use crate::weather;
 use std::collections::BTreeMap;
 
@@ -281,6 +282,7 @@ impl Engine {
                 let secs = c.interval.map(|i| (i * 1000.0) as u64).unwrap_or_else(|| match c.kind {
                     Kind::Time => 1000 * time_interval(c.format.as_deref().unwrap_or("%H:%M")),
                     Kind::Cpu | Kind::Network => 2000,
+                    Kind::Media => 3000,
                     Kind::Memory | Kind::File => 5000,
                     Kind::Battery => 30_000,
                     Kind::Disk | Kind::Uptime | Kind::Countdown | Kind::Weather => 60_000,
@@ -413,8 +415,22 @@ fn compute(m: &mut Measure, local: &Dt, locale: Option<&str>, now: u64) -> Value
                     let text = weather::format(c.format.as_deref().unwrap_or("{icon}  {temp}  {desc}"), &w, lang);
                     Value { text, num: w.temp, ratio: 0.0 }
                 }
-                None => Value { text: if busy { "…" } else { lang.strings().no_weather }.into(), ..Default::default() },
+                None => Value { text: if busy { "…" } else if c.format.as_deref() == Some("{icon}") { "☁" } else { lang.strings().no_weather }.into(), ..Default::default() },
             }
+        }
+        Kind::Media => {
+            let (track, pending) = media::get();
+            m.state = if pending { State::Waiting } else { State::None };
+            let text = match track.filter(|t| !t.title.is_empty()) {
+                Some(t) => c.format.as_deref().unwrap_or("{title}\n{artist}").replace("{title}", &t.title).replace("{artist}", &t.artist),
+                None if pending => "…".into(),
+                None => match Lang::resolve(locale.unwrap_or("auto")) {
+                    Lang::Es => "Nada en reproducción".into(),
+                    Lang::Zh => "没有正在播放的内容".into(),
+                    Lang::En => "Nothing playing".into(),
+                },
+            };
+            Value { text, ..Default::default() }
         }
         Kind::Cpu => {
             let (idle, total) = sys::cpu_times();

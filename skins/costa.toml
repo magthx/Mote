@@ -1,0 +1,116 @@
+# Costa: thin stacked clock, script date and a dark weather card.
+
+[general]
+language = "auto"
+layer = "bottom"
+adaptive = true
+
+[measure.hour]
+type = "time"
+format = "%H"
+
+[measure.minute]
+type = "time"
+format = "%M"
+
+[measure.day]
+type = "time"
+format = "%A"
+
+[measure.date]
+type = "time"
+format = "%e %B %Y"
+
+[measure.icon]
+type = "weather"
+city = ""
+format = "{icon}"
+
+[measure.weather]
+type = "weather"
+city = ""
+format = "{temp}  {desc}\nMin: {low}  |  Max: {high}"
+
+[widget.hour]
+group = "reloj-fino"
+anchor = "center"
+x = 0
+y = -138
+width = 320
+height = 130
+font = "Poppins"
+size = 108
+weight = 100
+text = "{hour}"
+align = "center"
+shadow = false
+
+[widget.minute]
+group = "reloj-fino"
+anchor = "center"
+x = 0
+y = -52
+width = 320
+height = 130
+font = "Poppins"
+size = 108
+weight = 100
+text = "{minute}"
+align = "center"
+shadow = false
+
+[widget.date]
+group = "reloj-fino"
+anchor = "center"
+x = 0
+y = 34
+width = 640
+height = 70
+font = "Great Vibes"
+size = 36
+weight = 400
+text = "{day}, {date}"
+align = "center"
+
+[widget.card_icon]
+group = "clima-tarjeta"
+anchor = "center"
+x = -100
+y = 150
+width = 54
+height = 68
+font = "Segoe UI Symbol"
+size = 26
+weight = 400
+text = "{icon}"
+background = "#1E1E22E6"
+radius = 0
+shadow = false
+align = "center"
+
+[widget.card_line]
+group = "clima-tarjeta"
+anchor = "center"
+x = -72
+y = 150
+width = 1
+height = 68
+type = "bar"
+track = "#B3262E"
+radius = 0
+
+[widget.card_text]
+group = "clima-tarjeta"
+anchor = "center"
+x = 28
+y = 150
+width = 200
+height = 68
+font = "Poppins"
+size = 13
+weight = 300
+text = "{weather}"
+background = "#1E1E22E6"
+radius = 0
+shadow = false
+align = "center"

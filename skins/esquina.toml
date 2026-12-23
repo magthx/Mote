@@ -1,0 +1,49 @@
+# Esquina: just time and date, bottom left.
+
+[general]
+language = "auto"
+layer = "bottom"
+adaptive = true
+
+[measure.hour]
+type = "time"
+format = "%H"
+
+[measure.minute]
+type = "time"
+format = "%M"
+
+[measure.day]
+type = "time"
+format = "%A"
+
+[measure.date]
+type = "time"
+format = "%e %B %Y"
+
+[widget.time]
+group = "reloj-esquina"
+anchor = "bottom-left"
+x = 48
+y = -78
+width = 460
+height = 140
+font = "Poppins"
+size = 104
+weight = 100
+text = "{hour}:{minute}"
+shadow = false
+
+[widget.date]
+group = "reloj-esquina"
+anchor = "bottom-left"
+x = 54
+y = -52
+width = 460
+height = 30
+font = "Poppins"
+size = 16
+weight = 300
+text = "{day}, {date}"
+spacing = 2
+uppercase = true

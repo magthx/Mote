@@ -1,0 +1,182 @@
+# Extra skins: what is playing, and a launcher bar. `action` runs when clicked.
+
+[general]
+
+[measure.media]
+type = "media"
+format = "{title}\n{artist}"
+
+[widget.media_icon]
+group = "reproduciendo"
+anchor = "center"
+x = 62
+y = -186
+width = 24
+height = 24
+font = "Segoe MDL2 Assets"
+size = 18
+text = "\uE8D6"
+
+[widget.media_text]
+group = "reproduciendo"
+anchor = "center"
+x = 228
+y = -172
+width = 280
+height = 56
+font = "Poppins"
+size = 17
+text = "{media}"
+
+[widget.dock_lock]
+group = "accesos"
+anchor = "bottom"
+x = -192
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE72E"
+action = "rundll32.exe"
+args = "user32.dll,LockWorkStation"
+
+[widget.dock_files]
+group = "accesos"
+anchor = "bottom"
+x = -144
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE838"
+action = "explorer.exe"
+args = ""
+
+[widget.dock_documents]
+group = "accesos"
+anchor = "bottom"
+x = -96
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE7C3"
+action = "explorer.exe"
+args = "shell:Personal"
+
+[widget.dock_pictures]
+group = "accesos"
+anchor = "bottom"
+x = -48
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uEB9F"
+action = "explorer.exe"
+args = "shell:My Pictures"
+
+[widget.dock_music]
+group = "accesos"
+anchor = "bottom"
+x = 0
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE8D6"
+action = "explorer.exe"
+args = "shell:My Music"
+
+[widget.dock_downloads]
+group = "accesos"
+anchor = "bottom"
+x = 48
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE896"
+action = "explorer.exe"
+args = "shell:Downloads"
+
+[widget.dock_web]
+group = "accesos"
+anchor = "bottom"
+x = 96
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE774"
+action = "https://www.google.com"
+args = ""
+
+[widget.dock_settings]
+group = "accesos"
+anchor = "bottom"
+x = 144
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE713"
+action = "ms-settings:"
+args = ""
+
+[widget.dock_trash]
+group = "accesos"
+anchor = "bottom"
+x = 192
+y = -16
+width = 48
+height = 44
+font = "Segoe MDL2 Assets"
+size = 18
+align = "center"
+shadow = false
+background = "#1E1E22E6"
+radius = 0
+text = "\uE74D"
+action = "explorer.exe"
+args = "shell:RecycleBinFolder"

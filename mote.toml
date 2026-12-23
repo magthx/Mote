@@ -4,6 +4,7 @@
 [general]
 language = "auto"      # auto | en | es | zh
 layer = "bottom"       # bottom: under all windows | top: over all windows
+adaptive = true        # dark ink over bright parts of the wallpaper
 
 # --- Data sources ---------------------------------------------------------
 # Each measure updates on its own schedule; Mote sleeps in between.
@@ -22,14 +23,14 @@ format = "%A"
 
 [measure.date]
 type = "time"
-format = "%e %B %Y"
+format = "%e %B"
 
 # Weather (Open-Meteo): write your city here or in Settings > Measures > weather.
 # Only the city name is sent, and only while this is filled in.
 [measure.weather]
 type = "weather"
 city = ""              # e.g. "Lima" or "Santiago, CL"
-format = "{icon}  {temp}  {desc}\n{city}  ·  ↑ {high}  ↓ {low}"
+format = "{icon}  {temp}\n{city}\n{desc}"
 
 [measure.cpu]
 type = "cpu"
@@ -52,189 +53,261 @@ dir = "up"
 
 # --- Widgets ----------------------------------------------------------------
 # anchor + x/y place a widget relative to the screen; width/height are in pixels at 100% scaling.
-# "Julius Sans One" ships inside Mote; any installed font works too.
-
-# Clock: two widgets meeting at the centre of the screen, so each can have its own color.
+# "Poppins" ships inside Mote (weights 300, 400, 600); any installed font works too.
+# Layout: stacked clock on the left, thin divider, information on the right.
 
 [widget.hour]
-anchor = "top"
-x = -250
-y = 70
-width = 500
-height = 230
-font = "Julius Sans One"
-size = 220
-color = "#FFFFFF"
-align = "right"
+group = "reloj"
+anchor = "center"
+x = -190
+y = -90
+width = 320
+height = 200
+font = "Poppins"
+size = 176
+weight = 600
 text = "{hour}"
+align = "center"
+shadow = false
 
 [widget.minute]
-anchor = "top"
-x = 250
-y = 70
-width = 500
-height = 230
-font = "Julius Sans One"
-size = 220
-color = "#9FD3AC"
-align = "left"
+group = "reloj"
+anchor = "center"
+x = -190
+y = 66
+width = 320
+height = 200
+font = "Poppins"
+size = 176
+weight = 600
 text = "{minute}"
+align = "center"
+shadow = false
 
 [widget.date]
-anchor = "top"
-x = 0
-y = 300
-width = 900
-height = 48
-font = "Segoe UI Light"
-size = 30
-color = "#FFFFFF"
+group = "reloj"
+anchor = "center"
+x = -190
+y = 197
+width = 320
+height = 64
+font = "Poppins"
+size = 17
+weight = 600
+text = "{day}\n{date}"
 align = "center"
-text = "{day}  |  {date}"
+spacing = 2
+uppercase = true
 
-# Weather, under the date
-[widget.weather]
-anchor = "top"
+[widget.divider]
+group = "reloj"
+anchor = "center"
 x = 0
-y = 362
-width = 900
-height = 72
-font = "Segoe UI Light"
-size = 20
-color = "#FFFFFF"
-align = "center"
+y = 33
+width = 2
+height = 400
+type = "bar"
+radius = 1
+track = "#FFFFFFB0"
+
+[widget.weather]
+group = "clima"
+anchor = "center"
+x = 200
+y = -68
+width = 300
+height = 120
+font = "Poppins"
+size = 22
+weight = 400
 text = "{weather}"
 
-# Calendar
+[widget.rule]
+group = "clima"
+anchor = "center"
+x = 200
+y = 8
+width = 300
+height = 1
+type = "bar"
+radius = 1
+track = "#FFFFFF80"
 
+[widget.cpu_label]
+group = "sistema"
+anchor = "center"
+x = 212
+y = 44
+width = 276
+height = 22
+font = "Poppins"
+size = 12
+weight = 600
+text = "CPU"
+spacing = 2
+
+[widget.cpu_icon]
+group = "sistema"
+anchor = "center"
+x = 59
+y = 44
+width = 18
+height = 22
+font = "Segoe MDL2 Assets"
+size = 13
+text = "\uE950"
+
+[widget.cpu_value]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 44
+width = 300
+height = 22
+font = "Poppins"
+size = 12
+weight = 400
+text = "{cpu}"
+align = "right"
+
+[widget.cpu_bar]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 59
+width = 300
+height = 2
+type = "bar"
+radius = 1
+source = "cpu"
+color = "#FFFFFF"
+track = "#FFFFFF38"
+
+[widget.ram_label]
+group = "sistema"
+anchor = "center"
+x = 212
+y = 84
+width = 276
+height = 22
+font = "Poppins"
+size = 12
+weight = 600
+text = "RAM"
+spacing = 2
+
+[widget.ram_icon]
+group = "sistema"
+anchor = "center"
+x = 59
+y = 84
+width = 18
+height = 22
+font = "Segoe MDL2 Assets"
+size = 13
+text = "\uE964"
+
+[widget.ram_value]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 84
+width = 300
+height = 22
+font = "Poppins"
+size = 12
+weight = 400
+text = "{ram}"
+align = "right"
+
+[widget.ram_bar]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 99
+width = 300
+height = 2
+type = "bar"
+radius = 1
+source = "ram"
+color = "#FFFFFF"
+track = "#FFFFFF38"
+
+[widget.disk_label]
+group = "sistema"
+anchor = "center"
+x = 212
+y = 124
+width = 276
+height = 22
+font = "Poppins"
+size = 12
+weight = 600
+text = "DISK"
+spacing = 2
+
+[widget.disk_icon]
+group = "sistema"
+anchor = "center"
+x = 59
+y = 124
+width = 18
+height = 22
+font = "Segoe MDL2 Assets"
+size = 13
+text = "\uEDA2"
+
+[widget.disk_value]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 124
+width = 300
+height = 22
+font = "Poppins"
+size = 12
+weight = 400
+text = "{disk}"
+align = "right"
+
+[widget.disk_bar]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 139
+width = 300
+height = 2
+type = "bar"
+radius = 1
+source = "disk"
+color = "#FFFFFF"
+track = "#FFFFFF38"
+
+[widget.network]
+group = "sistema"
+anchor = "center"
+x = 200
+y = 168
+width = 300
+height = 22
+font = "Poppins"
+size = 12
+weight = 400
+text = "↓ {down}     ↑ {up}"
+opacity = 0.75
+
+# Calendar: set enabled = true to show it.
 [widget.calendar]
+group = "calendario"
+enabled = false
 anchor = "top-right"
 x = -40
 y = 40
 width = 294
 height = 270
 type = "calendar"
-font = "Segoe UI"
+font = "Poppins"
 size = 13
+weight = 600
 color = "#FFFFFF"
-accent = "#9FD3AC"
-
-# System panel: label, value and a thin bar per metric.
-
-[widget.cpu_label]
-anchor = "bottom-right"
-x = -40
-y = -116
-width = 260
-height = 22
-font = "Segoe UI"
-size = 13
-color = "#FFFFFF"
-text = "CPU"
-
-[widget.cpu_value]
-anchor = "bottom-right"
-x = -40
-y = -116
-width = 260
-height = 22
-font = "Segoe UI"
-size = 13
-color = "#FFFFFF"
-align = "right"
-text = "{cpu}"
-
-[widget.cpu_bar]
-anchor = "bottom-right"
-x = -40
-y = -114
-width = 260
-height = 2
-type = "bar"
-source = "cpu"
-color = "#9FD3AC"
-track = "#FFFFFF30"
-radius = 1
-
-[widget.ram_label]
-anchor = "bottom-right"
-x = -40
-y = -82
-width = 260
-height = 22
-font = "Segoe UI"
-size = 13
-color = "#FFFFFF"
-text = "RAM"
-
-[widget.ram_value]
-anchor = "bottom-right"
-x = -40
-y = -82
-width = 260
-height = 22
-font = "Segoe UI"
-size = 13
-color = "#FFFFFF"
-align = "right"
-text = "{ram}"
-
-[widget.ram_bar]
-anchor = "bottom-right"
-x = -40
-y = -80
-width = 260
-height = 2
-type = "bar"
-source = "ram"
-color = "#9FD3AC"
-track = "#FFFFFF30"
-radius = 1
-
-[widget.disk_label]
-anchor = "bottom-right"
-x = -40
-y = -48
-width = 260
-height = 22
-font = "Segoe UI"
-size = 13
-color = "#FFFFFF"
-text = "C:"
-
-[widget.disk_value]
-anchor = "bottom-right"
-x = -40
-y = -48
-width = 260
-height = 22
-font = "Segoe UI"
-size = 13
-color = "#FFFFFF"
-align = "right"
-text = "{disk}"
-
-[widget.disk_bar]
-anchor = "bottom-right"
-x = -40
-y = -46
-width = 260
-height = 2
-type = "bar"
-source = "disk"
-color = "#9FD3AC"
-track = "#FFFFFF30"
-radius = 1
-
-[widget.network]
-anchor = "bottom-right"
-x = -40
-y = -16
-width = 260
-height = 22
-font = "Segoe UI"
-size = 12
-color = "#FFFFFF"
-opacity = 0.75
-align = "right"
-text = "↓ {down}     ↑ {up}"
+accent = "#FFFFFF"

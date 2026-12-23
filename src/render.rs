@@ -1,8 +1,9 @@
 //! Drawing: Direct2D + DirectWrite into a 32-bit premultiplied bitmap that a layered window displays.
 //! Software rendering on purpose: no GPU resources, no always-on swap chain, nothing running between draws.
 
-use crate::config::{Align, WKind};
-use crate::measure::Month;
+use crate::config::{self, Align, WKind, WidgetCfg};
+use crate::contrast::{self, luminance};
+use crate::measure::{Engine, Month};
 use windows::core::{w, Interface, HSTRING};
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::RECT;
@@ -30,7 +31,7 @@ use windows::Win32::Graphics::Gdi::{
 pub struct Gfx {
     d2d: ID2D1Factory,
     dw: IDWriteFactory,
-    /// Fonts shipped inside the exe (SIL OFL, see assets/).
+    /// Fonts shipped inside the exe (Poppins, OFL).
     bundled: Option<IDWriteFontCollection1>,
 }
 
@@ -57,20 +58,56 @@ impl Gfx {
 }
 
 fn bundled_fonts(dw: &IDWriteFactory) -> windows::core::Result<IDWriteFontCollection1> {
-    static FONT: &[u8] = include_bytes!("../assets/JuliusSansOne-Regular.ttf");
+    static FONTS: [&[u8]; 5] = [
+        include_bytes!("../assets/Poppins-Thin.ttf"),
+        include_bytes!("../assets/GreatVibes-Regular.ttf"),
+        include_bytes!("../assets/Poppins-Light.ttf"),
+        include_bytes!("../assets/Poppins-Regular.ttf"),
+        include_bytes!("../assets/Poppins-SemiBold.ttf"),
+    ];
     unsafe {
         let f: IDWriteFactory5 = dw.cast()?;
         let loader = f.CreateInMemoryFontFileLoader()?;
         f.RegisterFontFileLoader(&loader)?;
-        let file = loader.CreateInMemoryFontFileReference(&f, FONT.as_ptr().cast(), FONT.len() as u32, None)?;
         let builder = f.CreateFontSetBuilder()?;
-        builder.AddFontFile(&file)?;
+        for font in FONTS {
+            builder.AddFontFile(&loader.CreateInMemoryFontFileReference(&f, font.as_ptr().cast(), font.len() as u32, None)?)?;
+        }
         f.CreateFontCollectionFromFontSet(&builder.CreateFontSet()?)
     }
 }
 
+/// What a widget currently shows.
+pub struct Content {
+    text: String,
+    ratio: f64,
+    month: Option<Month>,
+}
+
+impl Content {
+    pub fn new(c: &WidgetCfg, engine: &Engine) -> Content {
+        let text = match c.kind {
+            WKind::Text if c.uppercase => engine.render(&c.text).to_uppercase(),
+            WKind::Text => engine.render(&c.text),
+            _ => String::new(),
+        };
+        let bar = c.source.as_deref().filter(|_| c.kind == WKind::Bar);
+        Content {
+            text,
+            ratio: bar.and_then(|s| engine.get(s)).map_or(0.0, |v| v.ratio),
+            month: (c.kind == WKind::Calendar).then(|| engine.month()),
+        }
+    }
+
+    /// Changes whenever the widget needs drawing again.
+    pub fn key(&self) -> String {
+        let month = self.month.as_ref().map_or((0, ""), |m| (m.today, m.title.as_str()));
+        format!("{}\u{1}{:.3}\u{1}{}{}", self.text, self.ratio, month.0, month.1)
+    }
+}
+
 /// Everything needed to draw one widget, already scaled to device pixels.
-pub struct Spec<'a> {
+struct Spec<'a> {
     pub kind: WKind,
     pub text: &'a str,
     pub ratio: f64,
@@ -82,9 +119,15 @@ pub struct Spec<'a> {
     pub spacing: f32,
     pub shadow: bool,
     pub track: [f32; 4],
+    pub background: Option<[f32; 4]>,
     pub radius: f32,
     pub accent: [f32; 4],
     pub month: Option<&'a Month>,
+}
+
+fn halo(ink: [f32; 4], alpha: f32) -> [f32; 4] {
+    let v = if luminance(ink[0], ink[1], ink[2]) < 0.2 { 1.0 } else { 0.0 };
+    [v, v, v, alpha * ink[3]]
 }
 
 pub struct Surface {
@@ -94,6 +137,7 @@ pub struct Surface {
     rt: ID2D1DCRenderTarget,
     pub w: i32,
     pub h: i32,
+    bits: *const u8,
 }
 
 impl Surface {
@@ -127,11 +171,79 @@ impl Surface {
                 minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
             let rt = gfx.d2d.CreateDCRenderTarget(&props)?;
-            Ok(Surface { hdc, bmp, old, rt, w, h })
+            Ok(Surface { hdc, bmp, old, rt, w, h, bits: bits.cast() })
         }
     }
 
-    pub fn draw(&self, gfx: &Gfx, s: &Spec) -> windows::core::Result<()> {
+    /// Average of `background(x, y)` weighted by how much was drawn on each pixel.
+    fn behind(&self, background: &dyn Fn(i32, i32) -> f32) -> f32 {
+        let px = self.pixels();
+        let (mut sum, mut total) = (0.0, 0.0);
+        for y in (0..self.h).step_by(3) {
+            for x in (0..self.w).step_by(3) {
+                let alpha = px[((y * self.w + x) * 4 + 3) as usize] as f32;
+                if alpha > 0.0 {
+                    sum += alpha * background(x, y);
+                    total += alpha;
+                }
+            }
+        }
+        if total > 0.0 { sum / total } else { 0.0 }
+    }
+
+    /// Layered windows only receive the mouse where alpha > 0: give empty pixels alpha 1.
+    pub fn make_grabbable(&mut self) {
+        // SAFETY: same buffer as `pixels`, borrowed mutably through `&mut self`.
+        let px = unsafe { std::slice::from_raw_parts_mut(self.bits.cast_mut(), (self.w * self.h * 4) as usize) };
+        for p in px.chunks_exact_mut(4) {
+            p[3] = p[3].max(1);
+        }
+    }
+
+    /// Premultiplied BGRA pixels, top row first.
+    pub fn pixels(&self) -> &[u8] {
+        // SAFETY: the DIB section is w * h 32-bit pixels and lives as long as the surface.
+        unsafe { std::slice::from_raw_parts(self.bits, (self.w * self.h * 4) as usize) }
+    }
+
+    /// Draws a widget at `scale`. `behind` gives the wallpaper luminance under a pixel.
+    pub fn paint(
+        &self,
+        gfx: &Gfx,
+        c: &WidgetCfg,
+        scale: f32,
+        content: &Content,
+        behind: Option<&dyn Fn(i32, i32) -> f32>,
+    ) -> windows::core::Result<()> {
+        let mut spec = Spec {
+            kind: c.kind,
+            text: &content.text,
+            ratio: content.ratio,
+            font: &c.font,
+            size: c.size * scale,
+            weight: c.weight,
+            color: config::color(&c.color),
+            align: c.align,
+            spacing: c.spacing * scale,
+            shadow: c.shadow,
+            track: config::color(&c.track),
+            background: (!c.background.is_empty()).then(|| config::color(&c.background)),
+            radius: c.radius * scale,
+            accent: config::color(&c.accent),
+            month: content.month.as_ref(),
+        };
+        self.draw(gfx, &spec)?;
+        // A panel already provides the contrast.
+        if behind.filter(|_| c.background.is_empty()).is_some_and(|b| contrast::is_bright(self.behind(b))) {
+            spec.color = contrast::darken(spec.color);
+            spec.accent = contrast::darken(spec.accent);
+            spec.track = contrast::darken(spec.track);
+            self.draw(gfx, &spec)?;
+        }
+        Ok(())
+    }
+
+    fn draw(&self, gfx: &Gfx, s: &Spec) -> windows::core::Result<()> {
         unsafe {
             let rt = &self.rt;
             rt.BindDC(self.hdc, &RECT { left: 0, top: 0, right: self.w, bottom: self.h })?;
@@ -141,6 +253,13 @@ impl Surface {
             let col = |c: [f32; 4]| D2D1_COLOR_F { r: c[0], g: c[1], b: c[2], a: c[3] };
             let brush = rt.CreateSolidColorBrush(&col(s.color), None)?;
             let (w, h) = (self.w as f32, self.h as f32);
+
+            if let Some(bg) = s.background {
+                brush.SetColor(&col(bg));
+                let rect = D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h };
+                rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: s.radius, radiusY: s.radius }, &brush);
+                brush.SetColor(&col(s.color));
+            }
 
             match s.kind {
                 WKind::Bar => {
@@ -178,13 +297,13 @@ impl Surface {
                         Ok(f)
                     };
                     let body = format(s.font, s.size)?;
-                    let title = format("Julius Sans One", s.size * 2.4)?;
+                    let title = format("Poppins", s.size * 2.4)?;
                     let text = |t: &str, f: &IDWriteTextFormat, left: f32, top: f32, width: f32, height: f32, color: [f32; 4]| {
                         let t: Vec<u16> = t.encode_utf16().collect();
                         let at = |o: f32| D2D_RECT_F { left: left + o, top: top + o, right: left + width + o, bottom: top + height + o };
                         let draw = |r: D2D_RECT_F| rt.DrawText(&t, f, &r, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
                         if s.shadow {
-                            brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.5 * color[3] });
+                            brush.SetColor(&col(halo(color, 0.5)));
                             draw(at(1.0));
                         }
                         brush.SetColor(&col(color));
@@ -241,7 +360,7 @@ impl Surface {
                     if s.shadow {
                         // Soft halo: eight faint copies around the text, biased downwards.
                         // Keeps the text readable on both light and dark wallpapers.
-                        brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: if s.size > 100.0 { 0.07 } else { 0.16 } * s.color[3] });
+                        brush.SetColor(&col(halo(s.color, if s.size > 100.0 { 0.04 } else { 0.08 })));
                         let d = (s.size / 60.0).clamp(1.0, 1.75);
                         for (dx, dy) in [(-1.0, -0.5), (0.0, -1.0), (1.0, -0.5), (-1.0, 0.5), (1.0, 0.5), (-1.0, 1.5), (0.0, 2.0), (1.0, 1.5)] {
                             rt.DrawTextLayout(

@@ -9,10 +9,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release --locked
+      - run: cargo build --release --locked --features settings
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             target/release/mote.exe
-            assets/JuliusSansOne-OFL.txt
+            target/release/mote-settings.exe
           generate_release_notes: true
