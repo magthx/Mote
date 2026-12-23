@@ -203,10 +203,12 @@ unsafe fn attach_desktop(hwnd: HWND, screen: POINT) -> Option<POINT> {
     // Asks the shell to create the wallpaper WorkerW window.
     let _ = SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, Some(&mut res));
 
-    // Windows 11 24H2+: the wallpaper WorkerW is a child of Progman; sit right above it.
+    // Windows 11 24H2+: the wallpaper WorkerW is a child of Progman; sit between it and the icons.
     // Older: a top-level WorkerW (the one without the icons) hosts the wallpaper.
-    let (parent, after) = if let Ok(ww) = FindWindowExW(Some(progman), None, w!("WorkerW"), None) {
-        (progman, Some(ww))
+    // "Insert after X" means *below* X, so we go right under the icons (DefView), which puts us
+    // above the wallpaper WorkerW below it.
+    let (parent, after) = if FindWindowExW(Some(progman), None, w!("WorkerW"), None).is_ok() {
+        (progman, FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), None).ok())
     } else {
         let mut cur: Option<HWND> = None;
         let mut icons = None;
