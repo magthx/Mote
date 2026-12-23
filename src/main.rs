@@ -108,7 +108,10 @@ impl Widget {
         } + px(cfg.y as f32);
 
         unsafe {
-            let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let mut ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if layer == Layer::Top {
+                ex |= WS_EX_TOPMOST; // set at creation: more reliable than SetWindowPos afterwards
+            }
             let hwnd = CreateWindowExW(
                 ex, CLASS, w!("Mote"), WS_POPUP, x, y, ww, wh, None, None,
                 Some(GetModuleHandleW(None)?.into()), None,
@@ -122,15 +125,18 @@ impl Widget {
                 size: SIZE { cx: ww, cy: wh },
                 last: String::new(),
             };
+            let mut layer = layer;
             if layer == Layer::Desktop {
                 match attach_desktop(hwnd, POINT { x, y }) {
                     Some(p) => wd.dst = p,
-                    None => place_top_level(hwnd, Layer::Bottom),
+                    None => layer = Layer::Bottom,
                 }
-            } else {
-                place_top_level(hwnd, layer);
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            // After showing: placing a hidden window in the z-order is not reliable.
+            if layer != Layer::Desktop {
+                place_top_level(hwnd, layer);
+            }
             Ok(wd)
         }
     }
