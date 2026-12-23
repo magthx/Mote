@@ -18,13 +18,18 @@ Lightweight desktop widgets for Windows: clock, date, weather, system monitor, c
 
 ## Getting started
 
+1. Download `mote.exe` and `mote-settings.exe` from the [latest release](https://github.com/magthx/mote/releases/latest) into the same folder.
+2. Run `mote.exe`. Right-click its icon in the system tray to choose skins or open the settings.
+
+It works on Windows 10 and 11. The files are not code-signed, so Windows SmartScreen may warn you: choose **More info** and then **Run anyway**.
+
+To start it with Windows, put a shortcut to `mote.exe` in the `shell:startup` folder.
+
+To build it yourself you need [Rust](https://rustup.rs/) and the MSVC build tools:
+
 ```
 cargo build --release --all-features
 ```
-
-You need Windows 10 or 11, [Rust](https://rustup.rs/) and the MSVC build tools. Then run `mote.exe` from `target/release`. Right-click its icon in the system tray to choose skins or open the settings.
-
-To start it with Windows, put a shortcut to `mote.exe` in the `shell:startup` folder.
 
 ## Customizing
 

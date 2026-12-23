@@ -18,13 +18,18 @@
 
 ## 开始使用
 
+1. 从[最新版本](https://github.com/magthx/mote/releases/latest)下载 `mote.exe` 和 `mote-settings.exe`，放在同一文件夹中。
+2. 运行 `mote.exe`。右键单击托盘图标即可选择皮肤或打开设置。
+
+支持 Windows 10 和 11。程序未经代码签名，Windows SmartScreen 可能会发出警告：点击**更多信息**，再点击**仍要运行**。
+
+若要随 Windows 启动，请在 `shell:startup` 文件夹中放入 `mote.exe` 的快捷方式。
+
+如需自行编译，需要 [Rust](https://rustup.rs/) 和 MSVC 构建工具：
+
 ```
 cargo build --release --all-features
 ```
-
-需要 Windows 10 或 11、[Rust](https://rustup.rs/) 和 MSVC 构建工具。编译后运行 `target/release` 中的 `mote.exe`。右键单击托盘图标即可选择皮肤或打开设置。
-
-若要随 Windows 启动，请在 `shell:startup` 文件夹中放入 `mote.exe` 的快捷方式。
 
 ## 自定义
 
