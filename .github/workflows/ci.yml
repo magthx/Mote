@@ -8,10 +8,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked
-      - run: cargo clippy --locked -- -D warnings
-      - run: cargo build --release --locked
+      - run: cargo fmt --check
+      - run: cargo test --locked --all-features
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo build --release --locked --all-features
       - uses: actions/upload-artifact@v4
         with:
           name: mote
-          path: target/release/mote.exe
+          path: |
+            target/release/mote.exe
+            target/release/mote-settings.exe

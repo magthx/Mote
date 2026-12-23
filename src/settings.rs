@@ -12,16 +12,18 @@ mod contrast;
 mod i18n;
 #[path = "measure.rs"]
 mod measure;
-#[path = "render.rs"]
-mod render;
 #[path = "media.rs"]
 mod media;
+#[path = "render.rs"]
+mod render;
 #[path = "weather.rs"]
 mod weather;
 
 use config::{Anchor, Config, WidgetCfg};
 use contrast::Backdrop;
-use eframe::egui::{self, pos2, vec2, Color32, DragValue, Key, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui};
+use eframe::egui::{
+    self, pos2, vec2, Color32, DragValue, Key, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, TextureHandle, Ui,
+};
 use i18n::Lang;
 use measure::{now_ms, Engine};
 use render::{Content, Gfx, Surface};
@@ -34,8 +36,16 @@ const ANCHORS: [&str; 9] =
 const KINDS: [&str; 12] =
     ["time", "countdown", "cpu", "memory", "disk", "network", "battery", "uptime", "file", "calc", "weather", "media"];
 const FONTS: [&str; 10] = [
-    "Poppins", "Segoe UI", "Segoe UI Light", "Segoe UI Semibold", "Bahnschrift", "Calibri", "Consolas",
-    "Cascadia Code", "Arial", "Georgia",
+    "Poppins",
+    "Segoe UI",
+    "Segoe UI Light",
+    "Segoe UI Semibold",
+    "Bahnschrift",
+    "Calibri",
+    "Consolas",
+    "Cascadia Code",
+    "Arial",
+    "Georgia",
 ];
 const TEXT_COLORS: [&str; 5] = ["#FFFFFF", "#F4E6D3", "#D7E3F4", "#C9CDD3", "#1B1F24"];
 const ACCENTS: [&str; 7] = ["#9FD3AC", "#8EC9F0", "#F2A354", "#F08A8A", "#C3A6F0", "#F0D77A", "#FFFFFF"];
@@ -76,13 +86,20 @@ fn set(t: &mut Table, k: &str, v: impl Into<Value>) {
 
 /// `[sect.name]`, created (with an implicit `[sect]`) if missing.
 fn section<'a>(doc: &'a mut DocumentMut, sect: &str, name: &str) -> &'a mut Table {
-    let s = doc.entry(sect).or_insert_with(|| {
-        let mut t = Table::new();
-        t.set_implicit(true);
-        Item::Table(t)
-    });
-    let s = s.as_table_mut().expect("section is a table");
-    s.entry(name).or_insert_with(|| Item::Table(Table::new())).as_table_mut().expect("entry is a table")
+    config::child(config::child(doc.as_table_mut(), sect), name)
+}
+
+/// Turns inline widgets and measures into tables, the only form the editor works on.
+fn normalize(doc: &mut DocumentMut) {
+    for sect in ["widget", "measure"] {
+        for name in names_of(config::child(doc.as_table_mut(), sect)) {
+            section(doc, sect, &name);
+        }
+    }
+}
+
+fn names_of(t: &Table) -> Vec<String> {
+    t.iter().map(|(k, _)| k.to_string()).collect()
 }
 
 fn tbl<'a>(doc: &'a DocumentMut, sect: &str, name: &str) -> Option<&'a Table> {
@@ -90,7 +107,7 @@ fn tbl<'a>(doc: &'a DocumentMut, sect: &str, name: &str) -> Option<&'a Table> {
 }
 
 fn names(doc: &DocumentMut, sect: &str) -> Vec<String> {
-    doc.get(sect).and_then(Item::as_table).map(|t| t.iter().map(|(k, _)| k.to_string()).collect()).unwrap_or_default()
+    doc.get(sect).and_then(Item::as_table).map(names_of).unwrap_or_default()
 }
 
 fn unique(doc: &DocumentMut, sect: &str, base: &str) -> String {
@@ -100,10 +117,10 @@ fn unique(doc: &DocumentMut, sect: &str, base: &str) -> String {
 
 // ---------------------------------------------------------------- form rows (each returns "changed")
 
-fn row_int(ui: &mut Ui, t: &mut Table, label: &str, k: &str, d: i64) -> bool {
+fn row_int(ui: &mut Ui, t: &mut Table, label: &str, k: &str, d: i64, range: std::ops::RangeInclusive<i64>) -> bool {
     ui.label(label);
     let mut v = gi(t, k, d);
-    let c = ui.add(DragValue::new(&mut v)).changed();
+    let c = ui.add(DragValue::new(&mut v).range(range)).changed();
     if c {
         set(t, k, v);
     }
@@ -217,7 +234,11 @@ struct Preset {
 }
 
 const PRESETS: [Preset; 8] = [
-    Preset { id: "clock", es: "Reloj", en: "Clock", toml: r##"
+    Preset {
+        id: "clock",
+        es: "Reloj",
+        en: "Clock",
+        toml: r##"
 [measure.hour]
 type = "time"
 format = "%H"
@@ -244,8 +265,13 @@ weight = 300
 size = 150
 color = "#9FD3AC"
 text = "{minute}"
-"## },
-    Preset { id: "date", es: "Fecha", en: "Date", toml: r##"
+"##,
+    },
+    Preset {
+        id: "date",
+        es: "Fecha",
+        en: "Date",
+        toml: r##"
 [measure.day]
 type = "time"
 format = "%A"
@@ -261,8 +287,13 @@ size = 28
 spacing = 4
 align = "center"
 text = "{day}  |  {date}"
-"## },
-    Preset { id: "weather", es: "Clima", en: "Weather", toml: r##"
+"##,
+    },
+    Preset {
+        id: "weather",
+        es: "Clima",
+        en: "Weather",
+        toml: r##"
 [measure.weather]
 type = "weather"
 city = ""
@@ -276,8 +307,13 @@ size = 22
 spacing = 3
 align = "center"
 text = "{weather}"
-"## },
-    Preset { id: "calendar", es: "Calendario", en: "Calendar", toml: r##"
+"##,
+    },
+    Preset {
+        id: "calendar",
+        es: "Calendario",
+        en: "Calendar",
+        toml: r##"
 [widget.calendar]
 type = "calendar"
 anchor = "center"
@@ -286,8 +322,13 @@ height = 270
 font = "Poppins"
 weight = 700
 size = 13
-"## },
-    Preset { id: "cpu", es: "CPU", en: "CPU", toml: r##"
+"##,
+    },
+    Preset {
+        id: "cpu",
+        es: "CPU",
+        en: "CPU",
+        toml: r##"
 [measure.cpu]
 type = "cpu"
 [widget.cpu_text]
@@ -308,8 +349,13 @@ height = 2
 color = "#9FD3AC"
 track = "#FFFFFF30"
 radius = 1
-"## },
-    Preset { id: "ram", es: "Memoria", en: "Memory", toml: r##"
+"##,
+    },
+    Preset {
+        id: "ram",
+        es: "Memoria",
+        en: "Memory",
+        toml: r##"
 [measure.ram]
 type = "memory"
 [widget.ram_text]
@@ -330,8 +376,13 @@ height = 2
 color = "#9FD3AC"
 track = "#FFFFFF30"
 radius = 1
-"## },
-    Preset { id: "battery", es: "Batería", en: "Battery", toml: r##"
+"##,
+    },
+    Preset {
+        id: "battery",
+        es: "Batería",
+        en: "Battery",
+        toml: r##"
 [measure.battery]
 type = "battery"
 [widget.battery]
@@ -342,8 +393,13 @@ font = "Poppins"
 weight = 700
 size = 15
 text = "BAT  {battery}"
-"## },
-    Preset { id: "text", es: "Texto", en: "Text", toml: r##"
+"##,
+    },
+    Preset {
+        id: "text",
+        es: "Texto",
+        en: "Text",
+        toml: r##"
 [widget.text]
 anchor = "center"
 width = 600
@@ -352,14 +408,18 @@ font = "Poppins"
 size = 32
 align = "center"
 text = "Hola"
-"## },
+"##,
+    },
 ];
 
 /// Copies a preset into the document as a new group. Existing measures are reused, never replaced.
 fn add_preset(doc: &mut DocumentMut, p: &Preset) -> String {
     let src: DocumentMut = p.toml.parse().expect("preset is valid TOML");
     let used = group_ids(doc);
-    let group = (1..).map(|n| if n == 1 { p.id.to_string() } else { format!("{}{n}", p.id) }).find(|g| !used.contains(g)).unwrap();
+    let group = (1..)
+        .map(|n| if n == 1 { p.id.to_string() } else { format!("{}{n}", p.id) })
+        .find(|g| !used.contains(g))
+        .unwrap();
     for name in names(&src, "measure") {
         if tbl(doc, "measure", &name).is_none() {
             *section(doc, "measure", &name) = tbl(&src, "measure", &name).unwrap().clone();
@@ -420,7 +480,10 @@ fn move_by(doc: &mut DocumentMut, group: &str, dx: i64, dy: i64) {
 
 fn anchor_name(a: Anchor) -> &'static str {
     use Anchor::*;
-    ANCHORS[[TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight].iter().position(|&x| x == a).unwrap_or(0)]
+    ANCHORS[[TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight]
+        .iter()
+        .position(|&x| x == a)
+        .unwrap_or(0)]
 }
 
 /// Re-anchors a group to one of the nine screen positions, keeping its inner layout.
@@ -441,7 +504,8 @@ fn snap_group(doc: &mut DocumentMut, group: &str, anchor: Anchor, ink: Rect, are
 
 /// Grows or shrinks a whole group around the point of it that touches its anchor.
 fn scale_group(doc: &mut DocumentMut, group: &str, factor: f32, area: egui::Vec2) {
-    let items: Vec<(String, WidgetCfg)> = members(doc, group).into_iter().filter_map(|n| widget_cfg(doc, &n).map(|c| (n, c))).collect();
+    let items: Vec<(String, WidgetCfg)> =
+        members(doc, group).into_iter().filter_map(|n| widget_cfg(doc, &n).map(|c| (n, c))).collect();
     let Some(first) = items.first() else { return };
     let bounds = items.iter().fold(Rect::NOTHING, |r, (_, c)| r.union(place(c, area)));
     let (fx, fy) = first.1.anchor.origin((0, 0), (2, 2));
@@ -555,7 +619,12 @@ fn screen() -> Screen {
     unsafe {
         let (w, h) = (GetSystemMetrics(SM_CXSCREEN) as f32, GetSystemMetrics(SM_CYSCREEN) as f32);
         let mut r = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&mut r as *mut RECT).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some((&mut r as *mut RECT).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
         let work = Rect::from_min_max(pos2(r.left as f32, r.top as f32), pos2(r.right as f32, r.bottom as f32));
         Screen { w, h, work, scale: GetDpiForSystem() as f32 / 96.0 }
     }
@@ -583,6 +652,8 @@ struct Settings {
     history: Vec<String>,
     stamp: Option<SystemTime>,
     err: Option<String>,
+    /// The file on disk cannot be read or parsed: saving would destroy it.
+    broken: bool,
     dirty: bool,
     tab: Tab,
     sel: String,
@@ -615,6 +686,7 @@ impl Settings {
             history: Vec::new(),
             stamp: None,
             err: None,
+            broken: false,
             dirty: false,
             tab: Tab::Design,
             sel: String::new(),
@@ -642,22 +714,26 @@ impl Settings {
     /// Reads the file. If it does not parse, the previous document stays and the error is shown.
     fn load(&mut self) {
         self.stamp = self.mtime();
-        let src = std::fs::read_to_string(&self.path).unwrap_or_default();
-        match src.parse::<DocumentMut>() {
-            Ok(d) => {
-                self.doc = d;
+        let read =
+            config::read(&self.path).and_then(|src| Ok((src.parse::<DocumentMut>().map_err(|e| e.to_string())?, src)));
+        self.broken = read.is_err();
+        match read {
+            Ok((mut doc, src)) => {
+                normalize(&mut doc);
+                self.doc = doc;
                 self.saved = self.doc.to_string();
                 self.err = config::parse(&src).err();
             }
-            Err(e) => self.err = Some(e.to_string()),
+            Err(e) => self.err = Some(e),
         }
     }
 
-    /// Atomic write (temp + rename) so the engine's watcher never sees half a file.
     fn write(&mut self, src: &str) -> bool {
-        let tmp = self.path.with_extension("toml.tmp");
-        if std::fs::write(&tmp, src).and_then(|_| std::fs::rename(&tmp, &self.path)).is_err() {
-            self.err = Some("could not write mote.toml".into());
+        if self.broken {
+            return false;
+        }
+        if let Err(e) = config::write(&self.path, src) {
+            self.err = Some(format!("mote.toml: {e}"));
             return false;
         }
         self.stamp = self.mtime();
@@ -674,6 +750,9 @@ impl Settings {
     }
 
     fn undo(&mut self) {
+        if self.broken {
+            return;
+        }
         let Some(previous) = self.history.pop() else { return };
         if let Ok(doc) = previous.parse() {
             if self.write(&previous) {
@@ -700,7 +779,10 @@ impl Settings {
         match group {
             "clock" => if es { "Reloj" } else { "Clock" }.into(),
             "system" => if es { "Panel del sistema" } else { "System panel" }.into(),
-            _ => PRESETS.iter().find(|p| p.id == group).map_or_else(|| group.to_string(), |p| if es { p.es } else { p.en }.into()),
+            _ => PRESETS
+                .iter()
+                .find(|p| p.id == group)
+                .map_or_else(|| group.to_string(), |p| if es { p.es } else { p.en }.into()),
         }
     }
 
@@ -736,13 +818,22 @@ impl Settings {
                 continue;
             }
             let mut pixels = surface.pixels().to_vec();
-            let ink = ink_bounds(w, h, &pixels)
-                .map_or(rect, |r| Rect::from_min_max(rect.min + r.min.to_vec2() / px_per_logical, rect.min + r.max.to_vec2() / px_per_logical));
+            let ink = ink_bounds(w, h, &pixels).map_or(rect, |r| {
+                Rect::from_min_max(
+                    rect.min + r.min.to_vec2() / px_per_logical,
+                    rect.min + r.max.to_vec2() / px_per_logical,
+                )
+            });
             // Opacity is applied to the whole window by the engine.
             if c.opacity < 1.0 {
                 pixels.iter_mut().for_each(|v| *v = (*v as f32 * c.opacity.max(0.0)) as u8);
             }
-            self.sprites.push(Sprite { group: group_of(&self.doc, name), texture: texture(ctx, name, w, h, &pixels), rect, ink });
+            self.sprites.push(Sprite {
+                group: group_of(&self.doc, name),
+                texture: texture(ctx, name, w, h, &pixels),
+                rect,
+                ink,
+            });
         }
         self.drawn = key;
     }
@@ -773,15 +864,30 @@ impl Settings {
                 painter.rect_filled(screen, 0.0, Color32::from_gray(40));
             }
         }
-        painter.rect_filled(Rect::from_min_max(pos2(screen.min.x, screen.min.y + sc.work.max.y * k), screen.max), 0.0, Color32::from_black_alpha(140));
+        painter.rect_filled(
+            Rect::from_min_max(pos2(screen.min.x, screen.min.y + sc.work.max.y * k), screen.max),
+            0.0,
+            Color32::from_black_alpha(140),
+        );
         for s in &self.sprites {
-            painter.image(s.texture.id(), to_ui(s.rect), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            painter.image(
+                s.texture.id(),
+                to_ui(s.rect),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
         }
 
         // Smallest first, so a small piece on top of a big one can still be picked.
         let pointer = ui.ctx().pointer_latest_pos();
         let hit = |p: egui::Pos2| {
-            let mut groups: Vec<(String, Rect)> = group_ids(&self.doc).into_iter().map(|g| { let r = to_ui(self.ink(&g)); (g, r) }).collect();
+            let mut groups: Vec<(String, Rect)> = group_ids(&self.doc)
+                .into_iter()
+                .map(|g| {
+                    let r = to_ui(self.ink(&g));
+                    (g, r)
+                })
+                .collect();
             groups.sort_by(|a, b| a.1.area().total_cmp(&b.1.area()));
             groups.into_iter().find(|(_, r)| r.expand(4.0).contains(p)).map(|(g, _)| g)
         };
@@ -831,13 +937,25 @@ impl Settings {
             }
         }
         if let Some(g) = hovered.filter(|g| *g != self.sel) {
-            painter.rect_stroke(to_ui(self.ink(&g)).expand(4.0), 4.0, Stroke::new(1.0, Color32::from_white_alpha(170)), StrokeKind::Outside);
+            painter.rect_stroke(
+                to_ui(self.ink(&g)).expand(4.0),
+                4.0,
+                Stroke::new(1.0, Color32::from_white_alpha(170)),
+                StrokeKind::Outside,
+            );
         }
         if !self.sel.is_empty() && self.ink(&self.sel).is_positive() {
-            painter.rect_stroke(to_ui(self.ink(&self.sel)).expand(4.0), 4.0, Stroke::new(2.0, ORANGE), StrokeKind::Outside);
+            painter.rect_stroke(
+                to_ui(self.ink(&self.sel)).expand(4.0),
+                4.0,
+                Stroke::new(2.0, ORANGE),
+                StrokeKind::Outside,
+            );
             if !ui.ctx().egui_wants_keyboard_input() {
                 let step = if ui.input(|i| i.modifiers.shift) { 10 } else { 1 };
-                for (key, dx, dy) in [(Key::ArrowLeft, -1, 0), (Key::ArrowRight, 1, 0), (Key::ArrowUp, 0, -1), (Key::ArrowDown, 0, 1)] {
+                for (key, dx, dy) in
+                    [(Key::ArrowLeft, -1, 0), (Key::ArrowRight, 1, 0), (Key::ArrowUp, 0, -1), (Key::ArrowDown, 0, 1)]
+                {
                     if ui.input(|i| i.key_pressed(key)) {
                         move_by(&mut self.doc, &self.sel, dx * step, dy * step);
                         self.dirty = true;
@@ -913,7 +1031,9 @@ impl Settings {
 
         heading(ui, t("TAMAÑO", "SIZE"));
         ui.horizontal(|ui| {
-            for (label, factor) in [(t("−  Más pequeño", "−  Smaller"), 1.0 / 1.1), (t("+  Más grande", "+  Larger"), 1.1)] {
+            for (label, factor) in
+                [(t("−  Más pequeño", "−  Smaller"), 1.0 / 1.1), (t("+  Más grande", "+  Larger"), 1.1)]
+            {
                 if ui.button(label).clicked() {
                     scale_group(&mut self.doc, &group, factor, area);
                     self.dirty = true;
@@ -925,7 +1045,9 @@ impl Settings {
         let current = widget_cfg(&self.doc, &list[0]).map(|c| c.anchor);
         egui::Grid::new("anchors").spacing([4.0, 4.0]).show(ui, |ui| {
             use Anchor::*;
-            for (i, a) in [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight].into_iter().enumerate() {
+            for (i, a) in
+                [TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight].into_iter().enumerate()
+            {
                 let fill = if current == Some(a) { ORANGE } else { Color32::from_gray(55) };
                 let ink = self.ink(&group);
                 if ui.add(egui::Button::new("").fill(fill).min_size(vec2(34.0, 22.0))).clicked() && ink.is_positive() {
@@ -957,7 +1079,9 @@ impl Settings {
         let mut ch = false;
 
         heading(ui, t("COLOR", "COLOR"));
-        if let Some(color) = swatches(ui, &c.color, &TEXT_COLORS.iter().chain(&ACCENTS[..6]).copied().collect::<Vec<_>>()) {
+        if let Some(color) =
+            swatches(ui, &c.color, &TEXT_COLORS.iter().chain(&ACCENTS[..6]).copied().collect::<Vec<_>>())
+        {
             set(w, "color", color);
             ch = true;
         }
@@ -972,7 +1096,9 @@ impl Settings {
         if c.kind != config::WKind::Bar {
             heading(ui, t("LETRA", "TYPE"));
             ui.horizontal(|ui| {
-                for (label, weight) in [(t("Fina", "Light"), 300), (t("Media", "Regular"), 400), (t("Gruesa", "Bold"), 700)] {
+                for (label, weight) in
+                    [(t("Fina", "Light"), 300), (t("Media", "Regular"), 400), (t("Gruesa", "Bold"), 700)]
+                {
                     if ui.selectable_label(c.weight == weight, label).clicked() {
                         set(w, "weight", weight as i64);
                         ch = true;
@@ -1011,17 +1137,17 @@ impl Settings {
         ui.add_space(8.0);
         egui::CollapsingHeader::new(t("Ajuste fino", "Fine tuning")).show(ui, |ui| {
             egui::Grid::new("fine").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                ch |= row_int(ui, w, "X", "x", 0);
-                ch |= row_int(ui, w, "Y", "y", 0);
-                ch |= row_int(ui, w, t("Ancho", "Width"), "width", c.width as i64);
-                ch |= row_int(ui, w, t("Alto", "Height"), "height", c.height as i64);
+                ch |= row_int(ui, w, "X", "x", 0, -20_000..=20_000);
+                ch |= row_int(ui, w, "Y", "y", 0, -20_000..=20_000);
+                ch |= row_int(ui, w, t("Ancho", "Width"), "width", c.width as i64, 1..=8192);
+                ch |= row_int(ui, w, t("Alto", "Height"), "height", c.height as i64, 1..=8192);
                 if c.kind != config::WKind::Bar {
                     ch |= row_flt(ui, w, t("Tamaño de letra", "Font size"), "size", c.size as f64, 1.0, 600.0, 0.5);
                     ch |= row_combo(ui, w, t("Alineación", "Align"), "align", "left", &["left", "center", "right"]);
                     ch |= row_chk(ui, w, t("Sombra", "Shadow"), "shadow", c.shadow);
                 }
                 ch |= row_flt(ui, w, t("Opacidad", "Opacity"), "opacity", 1.0, 0.0, 1.0, 0.01);
-                ch |= row_int(ui, w, t("Monitor (0 = principal)", "Monitor (0 = primary)"), "monitor", 0);
+                ch |= row_int(ui, w, t("Monitor (0 = principal)", "Monitor (0 = primary)"), "monitor", 0, 0..=15);
             });
         });
         self.dirty |= ch;
@@ -1060,7 +1186,9 @@ impl Settings {
     fn city_field(&mut self, ui: &mut Ui, es: bool, list: &[String]) {
         let weather = names(&self.doc, "measure").into_iter().find(|m| {
             tbl(&self.doc, "measure", m).is_some_and(|t| gs(t, "type", "") == "weather")
-                && list.iter().any(|w| tbl(&self.doc, "widget", w).is_some_and(|t| gs(t, "text", "").contains(&format!("{{{m}}}"))))
+                && list.iter().any(|w| {
+                    tbl(&self.doc, "widget", w).is_some_and(|t| gs(t, "text", "").contains(&format!("{{{m}}}")))
+                })
         });
         let Some(measure) = weather else { return };
         heading(ui, if es { "CIUDAD" } else { "CITY" });
@@ -1136,10 +1264,26 @@ impl Settings {
                         ch |= row_txt(ui, m, t("Fecha de inicio", "Start"), "start", "", "2026-01-01");
                         ch |= row_combo(ui, m, t("Unidad", "Unit"), "unit", "full", &["full", "days", "hours"]);
                     }
-                    "memory" => ch |= row_combo(ui, m, t("Unidad", "Unit"), "unit", "percent", &["percent", "used", "free", "total"]),
+                    "memory" => {
+                        ch |= row_combo(
+                            ui,
+                            m,
+                            t("Unidad", "Unit"),
+                            "unit",
+                            "percent",
+                            &["percent", "used", "free", "total"],
+                        )
+                    }
                     "disk" => {
                         ch |= row_txt(ui, m, t("Unidad de disco", "Drive"), "drive", "", "C:\\");
-                        ch |= row_combo(ui, m, t("Unidad", "Unit"), "unit", "percent", &["percent", "used", "free", "total"]);
+                        ch |= row_combo(
+                            ui,
+                            m,
+                            t("Unidad", "Unit"),
+                            "unit",
+                            "free",
+                            &["percent", "used", "free", "total"],
+                        );
                     }
                     "network" => ch |= row_combo(ui, m, t("Dirección", "Direction"), "dir", "down", &["down", "up"]),
                     "file" => ch |= row_txt(ui, m, t("Ruta", "Path"), "path", "", "C:\\notes.txt"),
@@ -1147,7 +1291,7 @@ impl Settings {
                     _ => {}
                 }
                 ch |= row_flt(ui, m, t("Intervalo (s)", "Interval (s)"), "interval", 0.0, 0.0, 86400.0, 0.1);
-                ch |= row_int(ui, m, t("Decimales", "Decimals"), "decimals", 0);
+                ch |= row_int(ui, m, t("Decimales", "Decimals"), "decimals", 0, 0..=10);
             });
             self.dirty |= ch;
         });
@@ -1179,7 +1323,7 @@ impl Settings {
         }
 
         heading(ui, t("COMPORTAMIENTO", "BEHAVIOUR"));
-        let g = section_one(&mut self.doc, "general");
+        let g = config::child(self.doc.as_table_mut(), "general");
         let mut ch = false;
         egui::Grid::new("g").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ch |= row_combo(ui, g, t("Idioma", "Language"), "language", "auto", &["auto", "en", "es", "zh"]);
@@ -1202,10 +1346,6 @@ impl Settings {
         }
         ui.weak(t("Puedes deshacerlo con Ctrl+Z.", "Ctrl+Z brings yours back."));
     }
-}
-
-fn section_one<'a>(doc: &'a mut DocumentMut, name: &str) -> &'a mut Table {
-    doc.entry(name).or_insert_with(|| Item::Table(Table::new())).as_table_mut().expect("table")
 }
 
 impl eframe::App for Settings {
@@ -1240,7 +1380,8 @@ impl eframe::App for Settings {
             ui.add_space(4.0);
         });
         if let Some(e) = self.err.clone() {
-            egui::Panel::bottom("status").show(ui, |ui| ui.colored_label(Color32::from_rgb(230, 90, 80), e.lines().next().unwrap_or("")));
+            egui::Panel::bottom("status")
+                .show(ui, |ui| ui.colored_label(Color32::from_rgb(230, 90, 80), e.lines().next().unwrap_or("")));
         }
         match self.tab {
             Tab::Design => {
@@ -1329,7 +1470,9 @@ mod tests {
         let before = bounds(&doc);
         scale_group(&mut doc, "clock", 2.0, area);
         let after = bounds(&doc);
-        assert!((after.width() - before.width() * 2.0).abs() <= 2.0 && (after.center() - before.center()).length() <= 2.0);
+        assert!(
+            (after.width() - before.width() * 2.0).abs() <= 2.0 && (after.center() - before.center()).length() <= 2.0
+        );
         snap_group(&mut doc, "clock", Anchor::BottomRight, after, area);
         assert!((bounds(&doc).max - pos2(area.x - MARGIN, area.y - MARGIN)).length() <= 2.0);
         move_by(&mut doc, "clock", -10, 0);

@@ -47,7 +47,10 @@ fn personalize(skin: &str, current: &str, city: Option<&str>) -> String {
 /// Replaces `config` with `skin`.
 pub fn apply(config: &Path, skin: &Path) -> std::io::Result<()> {
     let text = std::fs::read_to_string(skin)?;
-    let current = std::fs::read_to_string(config).unwrap_or_default();
+    let current = match std::fs::read_to_string(config) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        r => r?, // never overwrite a file we could not back up
+    };
     let dir = config.parent().unwrap_or(Path::new("."));
     // A skin without weather has nowhere to hold the city, so remember it next to the skins.
     let memory = dir.join("layouts").join("city.txt");
@@ -57,12 +60,14 @@ pub fn apply(config: &Path, skin: &Path) -> std::io::Result<()> {
         std::fs::write(&memory, c)?;
     }
     let same = |a: &str, b: &str| a.replace('\r', "") == b.replace('\r', "");
-    let known = skins.iter().any(|p| std::fs::read_to_string(p).is_ok_and(|s| same(&personalize(&s, &current, city.as_deref()), &current)));
+    let known = skins
+        .iter()
+        .any(|p| std::fs::read_to_string(p).is_ok_and(|s| same(&personalize(&s, &current, city.as_deref()), &current)));
     if !known && !current.is_empty() {
         let free = (1..).map(|n| dir.join("layouts").join(format!("personal-{n}.toml"))).find(|p| !p.exists()).unwrap();
         std::fs::write(free, &current)?;
     }
-    std::fs::write(config, personalize(&text, &current, city.as_deref()))
+    config::write(config, &personalize(&text, &current, city.as_deref()))
 }
 
 fn toml_files(dir: &Path) -> Vec<PathBuf> {
@@ -94,7 +99,7 @@ pub fn modules(dir: &Path) -> Vec<(String, String)> {
         let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         if let Ok(mut doc) = std::fs::read_to_string(&path).unwrap_or_default().parse::<DocumentMut>() {
             for (_, widget) in table(&mut doc, "widget").iter_mut() {
-                widget["group"] = toml_edit::value(name.as_str());
+                set(widget, "group", name.as_str());
             }
             out.retain(|(n, _)| *n != name);
             out.push((name, doc.to_string()));
@@ -104,21 +109,24 @@ pub fn modules(dir: &Path) -> Vec<(String, String)> {
 }
 
 fn table<'a>(doc: &'a mut DocumentMut, key: &str) -> &'a mut Table {
-    let item = doc.entry(key).or_insert_with(|| {
-        let mut t = Table::new();
-        t.set_implicit(true);
-        Item::Table(t)
-    });
-    if !item.is_table() {
-        *item = Item::Table(Table::new());
+    config::child(doc.as_table_mut(), key)
+}
+
+/// Sets `widget.key`. A skin file may hold anything, so a widget that is not a table is skipped.
+fn set(widget: &mut Item, key: &str, v: impl Into<toml_edit::Value>) {
+    if let Some(t) = widget.as_table_like_mut() {
+        t.insert(key, toml_edit::value(v));
     }
-    item.as_table_mut().expect("just made a table")
 }
 
 /// Skins with at least one widget on screen.
 pub fn loaded(config: &str) -> Vec<String> {
     let Ok(cfg) = config::parse(config) else { return Vec::new() };
-    cfg.widget.into_iter().filter(|(_, w)| w.enabled).map(|(n, w)| if w.group.is_empty() { n } else { w.group }).collect()
+    cfg.widget
+        .into_iter()
+        .filter(|(_, w)| w.enabled)
+        .map(|(n, w)| if w.group.is_empty() { n } else { w.group })
+        .collect()
 }
 
 /// Shows or hides `skin`. Hiding only sets `enabled = false`, so positions and edits survive.
@@ -130,7 +138,7 @@ pub fn toggle(config: &str, skin: &str, source: &str) -> Result<String, String> 
     let mut present = false;
     for (name, widget) in widgets.iter_mut() {
         if group(name.get(), widget) == skin {
-            widget["enabled"] = toml_edit::value(show);
+            set(widget, "enabled", show);
             present = true;
         }
     }
@@ -161,13 +169,20 @@ pub fn toggle(config: &str, skin: &str, source: &str) -> Result<String, String> 
             }
         }
         // A different measure already has this name: keep both.
-        let key = |t: &Table| (t.get("type").and_then(Item::as_str).map(str::to_string), t.get("format").and_then(Item::as_str).map(str::to_string));
+        let key = |t: &Table| {
+            (
+                t.get("type").and_then(Item::as_str).map(str::to_string),
+                t.get("format").and_then(Item::as_str).map(str::to_string),
+            )
+        };
         let measures = table(&mut doc, "measure");
         let mut target = name.to_string();
         if measures.get(name).and_then(Item::as_table).is_some_and(|old| key(old) != key(&measure)) {
             target = format!("{name}_{skin}");
             for (_, w) in &mut new {
-                if let Some(text) = w.get("text").and_then(Item::as_str).map(|t| t.replace(&placeholder, &format!("{{{target}}}"))) {
+                if let Some(text) =
+                    w.get("text").and_then(Item::as_str).map(|t| t.replace(&placeholder, &format!("{{{target}}}")))
+                {
                     w["text"] = toml_edit::value(text);
                 }
                 if w.get("source").and_then(Item::as_str) == Some(name) {
@@ -198,7 +213,7 @@ pub fn shift(config: &str, skin: &str, dx: i64, dy: i64) -> Result<String, Strin
         if group(name.get(), widget) == skin {
             for (key, delta) in [("x", dx), ("y", dy)] {
                 let old = widget.get(key).and_then(Item::as_integer).unwrap_or(0);
-                widget[key] = toml_edit::value(old + delta);
+                set(widget, key, old.saturating_add(delta));
             }
         }
     }
@@ -234,6 +249,16 @@ mod tests {
         assert!(now.measure.values().any(|m| m.city.as_deref() == Some("Lima")));
         assert_eq!(std::fs::read_to_string(dir.join("layouts/personal-1.toml")).unwrap(), mine);
         assert!(!dir.join("layouts/personal-2.toml").exists()); // untouched skins are not saved again
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn malformed_skins_do_not_panic() {
+        let dir = std::env::temp_dir().join(format!("mote-malformed-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("skins")).unwrap();
+        std::fs::write(dir.join("skins/bad.toml"), "[widget]\na = 1\n").unwrap();
+        modules(&dir);
+        assert!(shift("[widget]\na = 1\n", "a", 1, 1).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

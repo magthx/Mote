@@ -18,6 +18,10 @@ pub struct Strings {
     pub config_error: &'static str,
     pub set_city: &'static str,
     pub no_weather: &'static str,
+    pub nothing_playing: &'static str,
+    pub unload: &'static str,
+    pub layouts: &'static str,
+    pub lock: &'static str,
 }
 
 impl Lang {
@@ -58,6 +62,10 @@ impl Lang {
                 config_error: "Configuration error",
                 set_city: "Weather: set your city in Settings",
                 no_weather: "Weather unavailable",
+                nothing_playing: "Nothing playing",
+                unload: "Unload",
+                layouts: "Layouts",
+                lock: "Lock positions",
             },
             Lang::Es => Strings {
                 settings: "Ajustes",
@@ -67,6 +75,10 @@ impl Lang {
                 config_error: "Error de configuración",
                 set_city: "Clima: pon tu ciudad en Ajustes",
                 no_weather: "Clima no disponible",
+                nothing_playing: "Nada en reproducción",
+                unload: "Quitar",
+                layouts: "Distribuciones",
+                lock: "Bloquear posiciones",
             },
             Lang::Zh => Strings {
                 settings: "设置",
@@ -76,6 +88,10 @@ impl Lang {
                 config_error: "配置错误",
                 set_city: "天气：请在设置中填写城市",
                 no_weather: "无法获取天气",
+                nothing_playing: "没有正在播放的内容",
+                unload: "卸载",
+                layouts: "布局",
+                lock: "锁定位置",
             },
         }
     }

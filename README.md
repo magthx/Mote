@@ -2,19 +2,25 @@
 
 English | [Español](README.es.md) | [简体中文](README.zh-CN.md)
 
+[![ci](https://github.com/magthx/mote/actions/workflows/ci.yml/badge.svg)](https://github.com/magthx/mote/actions/workflows/ci.yml)
+
 A tiny desktop widget engine for Windows. Mote puts text and progress bars on your desktop (the date, a countdown, CPU and memory, battery, anything you can describe in a few lines of TOML) and then goes back to sleep.
 
-- One 380 KB executable. No installer, no runtime, no dependencies to install.
-- About 8 MB of private memory and effectively 0% CPU. Mote has no polling loop: it sleeps until the next measure is due, and until a message or a config change arrives.
+- One 1.7 MB executable, fonts included. No installer, no runtime, no dependencies to install.
+- About 12 MB of private memory and under 1% CPU. Mote has no polling loop: it sleeps until the next measure is due, and until a message or a config change arrives.
 - A single readable `mote.toml`. Save the file and the widgets update instantly.
 - English, Spanish and Chinese: interface, and day and month names follow your Windows language.
 - Written in Rust against the Win32, Direct2D and DirectWrite APIs.
 
+![The default layout, rendered by the Mote engine](docs/screenshot.png)
+
 ## Quick start
 
-1. Download `mote.exe` from the [Releases](../../releases) page.
-2. Run it. A `mote.toml` is created next to it and a small dot appears in the system tray.
-3. Right-click the tray icon to reload, open the configuration, or quit.
+1. Build it (see [Building](#building)).
+2. Run `mote.exe`. A `mote.toml` is created next to it and a small dot appears in the system tray.
+3. Right-click the tray icon to pick skins and layouts, open the settings, or quit.
+
+`mote-settings.exe`, placed next to it, is a visual editor: drag widgets on a live preview of your desktop, change colors and fonts, undo.
 
 To start it with Windows, put a shortcut to `mote.exe` in the folder opened by `shell:startup`.
 
@@ -54,6 +60,8 @@ text = "{clock}"
 | `uptime` | Time since boot | |
 | `file` | Contents of a text file | `path` |
 | `calc` | `a + b`, `a - b`, `a * b`, `a / b` over measures or numbers | `expr`, `decimals` |
+| `weather` | Current weather | `city`, `unit` = `celsius` or `fahrenheit` |
+| `media` | What is playing | `format` with `{title}` `{artist}` |
 
 All measures accept `format` (a template containing `{v}`, except `time`), `interval` in seconds, and `decimals`.
 
@@ -77,14 +85,15 @@ layer = "bottom"    # bottom | top
 
 ## Performance
 
-Measured on Windows 11 with the default configuration (three widgets, CPU and memory updating every few seconds):
+Measured on Windows 11 with the default configuration (19 widgets; CPU, memory and network updating every few seconds):
 
 | | |
 |---|---|
-| Executable | 380 KB |
-| Private memory | about 8 MB |
-| CPU | about 0% |
-| Disk and network | none |
+| `mote.exe` | 1.7 MB (about half is bundled fonts) |
+| `mote-settings.exe` | 5.4 MB, only runs while open |
+| Private memory | about 12 MB |
+| CPU | under 1% of one core |
+| Network | none, unless a weather city is set |
 
 Software rendering is used on purpose: Mote holds no GPU resources and draws only when a widget's text actually changes.
 
@@ -93,11 +102,25 @@ Software rendering is used on purpose: Mote holds no GPU resources and draws onl
 Requires a recent stable Rust toolchain and the MSVC build tools.
 
 ```
-cargo test
-cargo build --release
+cargo test --all-features
+cargo build --release --all-features
 ```
 
-The binary is `target/release/mote.exe`.
+The binaries are `target/release/mote.exe` and `mote-settings.exe`.
+
+## How it works
+
+| File | Responsibility |
+|---|---|
+| [`main.rs`](src/main.rs) | Win32 windows, tray, dragging, timers and system events |
+| [`measure.rs`](src/measure.rs) | Data sources and the scheduler that wakes only when one is due |
+| [`render.rs`](src/render.rs) | Direct2D and DirectWrite drawing into layered windows |
+| [`contrast.rs`](src/contrast.rs) | Wallpaper luminance, to keep text readable |
+| [`skins.rs`](src/skins.rs) | Loading, moving and merging skins without losing comments |
+| [`settings.rs`](src/settings.rs) | The visual editor (egui) |
+| [`config.rs`](src/config.rs) | TOML model and atomic, non-destructive file access |
+
+The engine is event-driven: one timer set for the next due measure, a directory change notification for the config, and window messages. Slow sources (weather, media) run on their own threads.
 
 ## Limitations
 

@@ -6,7 +6,9 @@ use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Gdi::{GetSysColor, COLOR_DESKTOP};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+};
 
 /// Above this background luminance dark ink reads better than white.
 const BRIGHT: f32 = 0.3;
@@ -29,7 +31,12 @@ impl Backdrop {
     // IDesktopWallpaper if per-monitor wallpapers or other styles need to be exact.
     pub fn load() -> Option<Backdrop> {
         let (w, h, px) = wallpaper(192)?;
-        let luma = px.as_chunks::<4>().0.iter().map(|p| luminance(p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0)).collect();
+        let luma = px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| luminance(p[2] as f32 / 255.0, p[1] as f32 / 255.0, p[0] as f32 / 255.0))
+            .collect();
         Some(Backdrop { w, h, luma })
     }
 
@@ -54,7 +61,13 @@ fn fill_map((x, y): (i32, i32), (mw, mh): (i32, i32), (iw, ih): (u32, u32)) -> (
 pub fn wallpaper(width: u32) -> Option<(u32, u32, Vec<u8>)> {
     let mut path = [0u16; 520];
     unsafe {
-        SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr().cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).ok()?;
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            path.len() as u32,
+            Some(path.as_mut_ptr().cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?;
     }
     let len = path.iter().position(|&c| c == 0).unwrap_or(0);
     if len == 0 {
@@ -69,14 +82,22 @@ fn decode(path: &HSTRING, width: u32) -> windows::core::Result<(u32, u32, Vec<u8
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); // repeated calls are harmless
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let frame = f.CreateDecoderFromFilename(path, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let frame =
+            f.CreateDecoderFromFilename(path, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
         let (mut iw, mut ih) = (0, 0);
         frame.GetSize(&mut iw, &mut ih)?;
         let height = (width * ih / iw.max(1)).max(1);
         let scaler = f.CreateBitmapScaler()?;
         scaler.Initialize(&frame, width, height, WICBitmapInterpolationModeFant)?;
         let rgb = f.CreateFormatConverter()?;
-        rgb.Initialize(&scaler, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        rgb.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
         let mut px = vec![0u8; (width * height * 4) as usize];
         rgb.CopyPixels(std::ptr::null(), width * 4, &mut px)?;
         Ok((width, height, px))

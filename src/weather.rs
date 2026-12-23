@@ -114,7 +114,13 @@ fn parse_forecast(json: &str, place: String) -> Option<Weather> {
 
 fn encode(s: &str) -> String {
     s.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
         .collect()
 }
 
@@ -133,11 +139,18 @@ impl Drop for Handle {
 fn https_get(host: &str, path: &str) -> Option<String> {
     let valid = |h: *mut core::ffi::c_void| (!h.is_null()).then(|| Handle(h));
     unsafe {
-        let session = valid(WinHttpOpen(w!("Mote"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
+        let session =
+            valid(WinHttpOpen(w!("Mote"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 10_000).ok()?;
         let connection = valid(WinHttpConnect(session.0, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let request = valid(WinHttpOpenRequest(
-            connection.0, w!("GET"), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE,
+            connection.0,
+            w!("GET"),
+            &HSTRING::from(path),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
         ))?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0).ok()?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut()).ok()?;
@@ -169,11 +182,14 @@ pub fn describe(code: u32, day: bool, lang: Lang) -> (&'static str, &'static str
         95..=99 => ("⚡", "Thunderstorm", "Tormenta", "雷雨"),
         _ => ("", "", "", ""),
     };
-    (icon, match lang {
-        Lang::En => en,
-        Lang::Es => es,
-        Lang::Zh => zh,
-    })
+    (
+        icon,
+        match lang {
+            Lang::En => en,
+            Lang::Es => es,
+            Lang::Zh => zh,
+        },
+    )
 }
 
 /// Fills `{icon} {temp} {desc} {city} {high} {low}`.

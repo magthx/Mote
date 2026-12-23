@@ -6,26 +6,27 @@ use crate::contrast::{self, luminance};
 use crate::measure::{Engine, Month};
 use windows::core::{w, Interface, HSTRING};
 use windows::Foundation::Numerics::Vector2;
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{E_INVALIDARG, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, D2D1_ELLIPSE, ID2D1DCRenderTarget, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_NONE,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
     D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection, IDWriteFontCollection1, IDWriteTextFormat, IDWriteTextLayout1, DWRITE_MEASURING_MODE_NATURAL, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection, IDWriteFontCollection1,
+    IDWriteTextFormat, IDWriteTextLayout1, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_RANGE,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 
 pub struct Gfx {
@@ -71,7 +72,12 @@ fn bundled_fonts(dw: &IDWriteFactory) -> windows::core::Result<IDWriteFontCollec
         f.RegisterFontFileLoader(&loader)?;
         let builder = f.CreateFontSetBuilder()?;
         for font in FONTS {
-            builder.AddFontFile(&loader.CreateInMemoryFontFileReference(&f, font.as_ptr().cast(), font.len() as u32, None)?)?;
+            builder.AddFontFile(&loader.CreateInMemoryFontFileReference(
+                &f,
+                font.as_ptr().cast(),
+                font.len() as u32,
+                None,
+            )?)?;
         }
         f.CreateFontCollectionFromFontSet(&builder.CreateFontSet()?)
     }
@@ -130,6 +136,9 @@ fn halo(ink: [f32; 4], alpha: f32) -> [f32; 4] {
     [v, v, v, alpha * ink[3]]
 }
 
+/// Largest widget side in pixels: keeps w * h * 4 well inside `i32`.
+pub const MAX_SIDE: i32 = 8192;
+
 pub struct Surface {
     pub hdc: HDC,
     bmp: HBITMAP,
@@ -142,8 +151,10 @@ pub struct Surface {
 
 impl Surface {
     pub fn new(gfx: &Gfx, w: i32, h: i32) -> windows::core::Result<Surface> {
+        if !(1..=MAX_SIDE).contains(&w) || !(1..=MAX_SIDE).contains(&h) {
+            return Err(E_INVALIDARG.into());
+        }
         unsafe {
-            let hdc = CreateCompatibleDC(None);
             let bmi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -156,9 +167,6 @@ impl Surface {
                 },
                 ..Default::default()
             };
-            let mut bits = std::ptr::null_mut();
-            let bmp = CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
-            let old = SelectObject(hdc, bmp.into());
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -170,7 +178,18 @@ impl Surface {
                 usage: D2D1_RENDER_TARGET_USAGE_NONE,
                 minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
+            // Everything that can fail comes before the objects that would need freeing.
             let rt = gfx.d2d.CreateDCRenderTarget(&props)?;
+            let hdc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let bmp = match CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                Ok(bmp) => bmp,
+                Err(e) => {
+                    let _ = DeleteDC(hdc);
+                    return Err(e);
+                }
+            };
+            let old = SelectObject(hdc, bmp.into());
             Ok(Surface { hdc, bmp, old, rt, w, h, bits: bits.cast() })
         }
     }
@@ -188,14 +207,18 @@ impl Surface {
                 }
             }
         }
-        if total > 0.0 { sum / total } else { 0.0 }
+        if total > 0.0 {
+            sum / total
+        } else {
+            0.0
+        }
     }
 
     /// Layered windows only receive the mouse where alpha > 0: give empty pixels alpha 1.
     pub fn make_grabbable(&mut self) {
         // SAFETY: same buffer as `pixels`, borrowed mutably through `&mut self`.
         let px = unsafe { std::slice::from_raw_parts_mut(self.bits.cast_mut(), (self.w * self.h * 4) as usize) };
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0 {
             p[3] = p[3].max(1);
         }
     }
@@ -298,10 +321,23 @@ impl Surface {
                     };
                     let body = format(s.font, s.size)?;
                     let title = format("Poppins", s.size * 2.4)?;
-                    let text = |t: &str, f: &IDWriteTextFormat, left: f32, top: f32, width: f32, height: f32, color: [f32; 4]| {
+                    let text = |t: &str,
+                                f: &IDWriteTextFormat,
+                                left: f32,
+                                top: f32,
+                                width: f32,
+                                height: f32,
+                                color: [f32; 4]| {
                         let t: Vec<u16> = t.encode_utf16().collect();
-                        let at = |o: f32| D2D_RECT_F { left: left + o, top: top + o, right: left + width + o, bottom: top + height + o };
-                        let draw = |r: D2D_RECT_F| rt.DrawText(&t, f, &r, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+                        let at = |o: f32| D2D_RECT_F {
+                            left: left + o,
+                            top: top + o,
+                            right: left + width + o,
+                            bottom: top + height + o,
+                        };
+                        let draw = |r: D2D_RECT_F| {
+                            rt.DrawText(&t, f, &r, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL)
+                        };
                         if s.shadow {
                             brush.SetColor(&col(halo(color, 0.5)));
                             draw(at(1.0));
@@ -321,7 +357,12 @@ impl Surface {
                             brush.SetColor(&col(s.accent));
                             let radius = cw.min(ch) / 2.0 - 0.5;
                             let center = Vector2 { x: x + cw / 2.0, y: y + ch / 2.0 };
-                            rt.DrawEllipse(&D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius }, &brush, (s.size / 10.0).max(1.0), None);
+                            rt.DrawEllipse(
+                                &D2D1_ELLIPSE { point: center, radiusX: radius, radiusY: radius },
+                                &brush,
+                                (s.size / 10.0).max(1.0),
+                                None,
+                            );
                         }
                         text(&day.to_string(), &body, x, y, cw, ch, s.color);
                     }
@@ -362,7 +403,16 @@ impl Surface {
                         // Keeps the text readable on both light and dark wallpapers.
                         brush.SetColor(&col(halo(s.color, if s.size > 100.0 { 0.04 } else { 0.08 })));
                         let d = (s.size / 60.0).clamp(1.0, 1.75);
-                        for (dx, dy) in [(-1.0, -0.5), (0.0, -1.0), (1.0, -0.5), (-1.0, 0.5), (1.0, 0.5), (-1.0, 1.5), (0.0, 2.0), (1.0, 1.5)] {
+                        for (dx, dy) in [
+                            (-1.0, -0.5),
+                            (0.0, -1.0),
+                            (1.0, -0.5),
+                            (-1.0, 0.5),
+                            (1.0, 0.5),
+                            (-1.0, 1.5),
+                            (0.0, 2.0),
+                            (1.0, 1.5),
+                        ] {
                             rt.DrawTextLayout(
                                 Vector2 { x: dx * d, y: dy * d },
                                 &layout,

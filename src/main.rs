@@ -9,8 +9,8 @@ mod render;
 mod skins;
 mod weather;
 
-use contrast::Backdrop;
 use config::{Config, Layer, WidgetCfg};
+use contrast::Backdrop;
 use i18n::{Lang, Strings};
 use measure::{now_ms, Engine};
 use render::{Content, Gfx, Surface};
@@ -33,7 +33,7 @@ const WM_TRAY: u32 = WM_APP + 1;
 const T_TICK: usize = 1;
 const T_RELOAD: usize = 2;
 const T_ZORDER: usize = 4;
-const T_WALLPAPER: usize = 5;
+const T_RESYNC: usize = 5;
 const ZDELAYS: [u32; 4] = [10, 30, 100, 300]; // ms: Progman is raised a moment after the focus event
 const ID_RELOAD: usize = 1;
 const ID_OPEN: usize = 2;
@@ -114,7 +114,14 @@ impl Drop for Widget {
 }
 
 impl Widget {
-    fn create(gfx: &Gfx, name: &str, cfg: &WidgetCfg, layer: Layer, locked: bool, mons: &[Monitor]) -> windows::core::Result<Widget> {
+    fn create(
+        gfx: &Gfx,
+        name: &str,
+        cfg: &WidgetCfg,
+        layer: Layer,
+        locked: bool,
+        mons: &[Monitor],
+    ) -> windows::core::Result<Widget> {
         let mon = mons.get(cfg.monitor).unwrap_or(&mons[0]);
         let scale = mon.dpi as f32 / 96.0;
         let px = |v: f32| (v * scale).round() as i32;
@@ -123,6 +130,9 @@ impl Widget {
         let (ax, ay) = cfg.anchor.origin((ww, wh), (r.right - r.left, r.bottom - r.top));
         let (x, y) = (r.left + ax + px(cfg.x as f32), r.top + ay + px(cfg.y as f32));
 
+        let (ww, wh) = (ww.min(render::MAX_SIDE), wh.min(render::MAX_SIDE));
+        // Before the window: if this fails there is nothing to clean up.
+        let surface = Surface::new(gfx, ww, wh)?;
         unsafe {
             let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             if locked && cfg.action.is_empty() {
@@ -132,12 +142,22 @@ impl Widget {
                 ex |= WS_EX_TOPMOST; // set at creation: more reliable than SetWindowPos afterwards
             }
             let hwnd = CreateWindowExW(
-                ex, CLASS, w!("Mote"), WS_POPUP, x, y, ww, wh, None, None,
-                Some(GetModuleHandleW(None)?.into()), None,
+                ex,
+                CLASS,
+                w!("Mote"),
+                WS_POPUP,
+                x,
+                y,
+                ww,
+                wh,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
             )?;
             let wd = Widget {
                 hwnd,
-                surface: Surface::new(gfx, ww, wh)?,
+                surface,
                 cfg: cfg.clone(),
                 scale,
                 dst: POINT { x, y },
@@ -163,8 +183,15 @@ impl Widget {
         };
         unsafe {
             UpdateLayeredWindow(
-                self.hwnd, None, Some(&self.dst), Some(&self.size), Some(self.surface.hdc),
-                Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA,
+                self.hwnd,
+                None,
+                Some(&self.dst),
+                Some(&self.size),
+                Some(self.surface.hdc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
             )
         }
     }
@@ -250,11 +277,7 @@ impl App {
     /// Reads the config file. A broken file keeps the current setup and shows the error in the tray.
     fn load(&mut self) {
         self.stamp = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
-        let parsed = match std::fs::read_to_string(&self.path) {
-            Ok(src) => config::parse(&src),
-            Err(_) => config::parse(config::DEFAULT_TOML),
-        };
-        match parsed {
+        match config::read(&self.path).and_then(|src| config::parse(&src)) {
             Ok(cfg) => {
                 self.error = None;
                 self.apply(cfg);
@@ -298,7 +321,15 @@ impl App {
     fn drag(&self, group: &str, dx: i32, dy: i32) {
         for wd in self.widgets.iter().filter(|w| w.group == group) {
             unsafe {
-                let _ = SetWindowPos(wd.hwnd, None, wd.dst.x + dx, wd.dst.y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(
+                    wd.hwnd,
+                    None,
+                    wd.dst.x + dx,
+                    wd.dst.y + dy,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
             }
         }
     }
@@ -307,10 +338,9 @@ impl App {
     fn drop_at(&mut self, group: &str, dx: i32, dy: i32) {
         let Some(scale) = self.widgets.iter().find(|w| w.group == group).map(|w| w.scale) else { return };
         let (lx, ly) = ((dx as f32 / scale).round() as i64, (dy as f32 / scale).round() as i64);
-        let saved = std::fs::read_to_string(&self.path)
-            .map_err(|e| e.to_string())
+        let saved = config::read(&self.path)
             .and_then(|c| skins::shift(&c, group, lx, ly))
-            .and_then(|c| std::fs::write(&self.path, c).map_err(|e| e.to_string()));
+            .and_then(|c| config::write(&self.path, &c).map_err(|e| e.to_string()));
         if let Err(e) = saved {
             self.drag(group, 0, 0);
             self.error = Some(e);
@@ -349,11 +379,6 @@ impl App {
         }
     }
 
-    /// Everything that depends on the machine (resume, clock or display change).
-    fn resync(&mut self) {
-        self.load();
-    }
-
     fn tray(&self, op: NOTIFY_ICON_MESSAGE) {
         let tip = match &self.error {
             Some(e) => format!("Mote - {}: {}", self.strings().config_error, e.lines().next().unwrap_or("")),
@@ -385,42 +410,56 @@ fn changed_on_disk(app: &App) -> bool {
 fn open_settings() {
     let exe = std::env::current_exe().unwrap_or_default().with_file_name("mote-settings.exe");
     unsafe {
-        let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(exe.as_os_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        let _ = ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(exe.as_os_str()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
     }
 }
 
 /// Rewrites the config with `f` and reloads. Errors end up in the tray tooltip.
 fn edit_config(f: impl FnOnce(&Path, String) -> Result<(), String>) {
-    with_app(|a| {
-        let text = std::fs::read_to_string(&a.path).unwrap_or_else(|_| config::DEFAULT_TOML.to_string());
-        match f(&a.path, text) {
-            Ok(()) => a.load(),
-            Err(e) => {
-                a.error = Some(e);
-                a.tray(NIM_MODIFY);
-            }
+    with_app(|a| match config::read(&a.path).and_then(|text| f(&a.path, text)) {
+        Ok(()) => a.load(),
+        Err(e) => {
+            a.error = Some(e);
+            a.tray(NIM_MODIFY);
         }
     });
 }
 
 fn write_config(path: &Path, text: Result<String, String>) -> Result<(), String> {
-    std::fs::write(path, text?).map_err(|e| e.to_string())
+    config::write(path, &text?).map_err(|e| e.to_string())
 }
 
 fn run_action(hwnd: HWND) {
     // Copied out: ShellExecute can pump messages, so the app must not stay borrowed.
-    let Some((action, args)) = with_app(|a| a.widget(hwnd).map(|w| (w.cfg.action.clone(), w.cfg.args.clone()))).flatten() else { return };
+    let Some((action, args)) =
+        with_app(|a| a.widget(hwnd).map(|w| (w.cfg.action.clone(), w.cfg.args.clone()))).flatten()
+    else {
+        return;
+    };
     if !action.is_empty() {
         unsafe {
-            let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(action), &HSTRING::from(args), PCWSTR::null(), SW_SHOWNORMAL);
+            let _ = ShellExecuteW(
+                None,
+                w!("open"),
+                &HSTRING::from(action),
+                &HSTRING::from(args),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
         }
     }
 }
 
 /// Tray menu, or the menu of the skin that was right-clicked.
 fn show_menu(hwnd: HWND, skin: Option<String>) {
-    let Some((s, es, path)) = with_app(|a| (a.strings(), a.lang == Lang::Es, a.path.clone())) else { return };
-    let t = |es_text: &'static str, en_text: &'static str| HSTRING::from(if es { es_text } else { en_text });
+    let Some((s, path)) = with_app(|a| (a.strings(), a.path.clone())) else { return };
     let dir = path.parent().unwrap_or(&path).to_path_buf();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let (modules, layouts, loaded) = (skins::modules(&dir), skins::list(&dir), skins::loaded(&text));
@@ -429,7 +468,7 @@ fn show_menu(hwnd: HWND, skin: Option<String>) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         if let Some(name) = &skin {
-            let _ = AppendMenuW(menu, MF_STRING, ID_UNLOAD, &HSTRING::from(format!("{} {name}", if es { "Quitar" } else { "Unload" })));
+            let _ = AppendMenuW(menu, MF_STRING, ID_UNLOAD, &HSTRING::from(format!("{} {name}", s.unload)));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         }
         // Skins sit at the top level: one click toggles one.
@@ -439,11 +478,13 @@ fn show_menu(hwnd: HWND, skin: Option<String>) {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         if let Ok(sub) = CreatePopupMenu() {
             for (i, layout) in layouts.iter().enumerate() {
-                let _ = AppendMenuW(sub, MF_STRING, ID_LAYOUT + i, &HSTRING::from(layout.file_stem().unwrap_or_default()));
+                let _ =
+                    AppendMenuW(sub, MF_STRING, ID_LAYOUT + i, &HSTRING::from(layout.file_stem().unwrap_or_default()));
             }
-            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &t("Distribuciones", "Layouts")); // destroyed with `menu`
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, &HSTRING::from(s.layouts));
+            // destroyed with `menu`
         }
-        let _ = AppendMenuW(menu, check(locked), ID_LOCK, &t("Bloquear posiciones", "Lock positions"));
+        let _ = AppendMenuW(menu, check(locked), ID_LOCK, &HSTRING::from(s.lock));
         let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, &HSTRING::from(s.settings));
         let _ = AppendMenuW(menu, MF_STRING, ID_RELOAD, &HSTRING::from(s.reload));
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, &HSTRING::from(s.open_config));
@@ -498,10 +539,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
                 T_ZORDER => unsafe {
                     replace_bottom();
-                    let i = ZSTEP.with(|z| { z.set(z.get() + 1); z.get() });
+                    let i = ZSTEP.with(|z| {
+                        z.set(z.get() + 1);
+                        z.get()
+                    });
                     match ZDELAYS.get(i) {
-                        Some(&d) => { SetTimer(Some(hwnd), T_ZORDER, d, None); }
-                        None => { let _ = KillTimer(Some(hwnd), T_ZORDER); }
+                        Some(&d) => {
+                            SetTimer(Some(hwnd), T_ZORDER, d, None);
+                        }
+                        None => {
+                            let _ = KillTimer(Some(hwnd), T_ZORDER);
+                        }
                     }
                 },
                 T_RELOAD => unsafe {
@@ -512,20 +560,37 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         }
                     });
                 },
-                T_WALLPAPER => unsafe {
-                    let _ = KillTimer(Some(hwnd), T_WALLPAPER);
-                    with_app(|a| a.resync());
+                T_RESYNC => unsafe {
+                    let _ = KillTimer(Some(hwnd), T_RESYNC);
+                    with_app(|a| a.load());
                 },
                 _ => {}
             }
             LRESULT(0)
         }
-        // Broadcasts only reach top-level windows (the widgets), not the message-only control window.
-        WM_SETTINGCHANGE if !is_control && wp.0 as u32 == SPI_SETDESKWALLPAPER.0 => unsafe {
-            let control = HWND(CONTROL.with(Cell::get) as *mut _);
-            SetTimer(Some(control), T_WALLPAPER, 1000, None); // one reload for all widgets
+        // Wallpaper or taskbar, clock, monitors, resume from sleep: bring everything back in sync.
+        // These come in bursts, so they share one delayed reload.
+        WM_SETTINGCHANGE
+            if is_control && (wp.0 as u32 == SPI_SETDESKWALLPAPER.0 || wp.0 as u32 == SPI_SETWORKAREA.0) =>
+        unsafe {
+            SetTimer(Some(hwnd), T_RESYNC, 1000, None);
             LRESULT(0)
         },
+        WM_TIMECHANGE | WM_DISPLAYCHANGE if is_control => unsafe {
+            SetTimer(Some(hwnd), T_RESYNC, 1000, None);
+            LRESULT(0)
+        },
+        WM_POWERBROADCAST if is_control && matches!(wp.0 as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => unsafe {
+            SetTimer(Some(hwnd), T_RESYNC, 1000, None);
+            LRESULT(1)
+        },
+        // The capture was taken away mid-drag (Alt+Tab, UAC prompt): put the skin back.
+        WM_CAPTURECHANGED if !is_control => {
+            if let Some((group, _)) = DRAG.take() {
+                with_app(|a| a.drag(&group, 0, 0));
+            }
+            LRESULT(0)
+        }
         WM_TRAY if is_control => {
             match lp.0 as u32 & 0xFFFF {
                 WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(hwnd, None),
@@ -566,7 +631,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             LRESULT(0)
         },
-        WM_SETCURSOR if !is_control && with_app(|a| a.widget(hwnd).is_some_and(|w| !w.cfg.action.is_empty())) == Some(true) => unsafe {
+        WM_SETCURSOR
+            if !is_control && with_app(|a| a.widget(hwnd).is_some_and(|w| !w.cfg.action.is_empty())) == Some(true) =>
+        unsafe {
             SetCursor(LoadCursorW(None, IDC_HAND).ok());
             LRESULT(1)
         },
@@ -575,15 +642,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             if group.is_some() {
                 show_menu(HWND(CONTROL.with(Cell::get) as *mut _), group);
             }
-            LRESULT(0)
-        }
-        // Resume from sleep, clock change, monitor change: bring everything back in sync.
-        WM_POWERBROADCAST if is_control && matches!(wp.0 as u32, 0x12 | 0x7) => {
-            with_app(|a| a.resync());
-            LRESULT(1)
-        }
-        WM_TIMECHANGE | WM_DISPLAYCHANGE if is_control => {
-            with_app(|a| a.resync());
             LRESULT(0)
         }
         m if is_control && m == TASKBAR_CREATED.with(Cell::get) => {
@@ -645,13 +703,20 @@ fn main() {
         }
 
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
-        let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hinst, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), lpszClassName: CLASS, ..Default::default() };
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: hinst,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
         RegisterClassW(&class);
         TASKBAR_CREATED.with(|c| c.set(RegisterWindowMessageW(w!("TaskbarCreated"))));
 
-        let Ok(control) = CreateWindowExW(
-            WINDOW_EX_STYLE(0), CLASS, w!("Mote"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst), None,
-        ) else {
+        // Never shown, but top-level: a message-only window would not receive broadcasts.
+        let Ok(control) =
+            CreateWindowExW(WS_EX_TOOLWINDOW, CLASS, w!("Mote"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst), None)
+        else {
             return;
         };
         CONTROL.with(|c| c.set(control.0 as isize));
@@ -681,13 +746,20 @@ fn main() {
             error: None,
         };
         app.tray(NIM_ADD);
-        let _ = SetWinEventHook(0x3, 0x17, None, Some(on_focus), 0, 0, 0); // EVENT_SYSTEM_FOREGROUND, out of context
+        // Only focus and minimize events: a wider range would also wake Mote on every mouse capture.
+        for (first, last) in
+            [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)]
+        {
+            let _ = SetWinEventHook(first, last, None, Some(on_focus), 0, 0, WINEVENT_OUTOFCONTEXT);
+        }
         APP.with(|c| *c.borrow_mut() = Some(app));
         with_app(|a| a.load());
 
         // Sleep until a message arrives or the config directory changes. No polling.
         let watch = FindFirstChangeNotificationW(
-            &HSTRING::from(dir.as_os_str()), false, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
+            &HSTRING::from(dir.as_os_str()),
+            false,
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
         )
         .ok();
         let mut msg = MSG::default();
@@ -700,6 +772,9 @@ fn main() {
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
+                    // Release the COM objects now: doing it from thread-local destructors during
+                    // process shutdown crashed in ntdll and made quitting take seconds.
+                    APP.with(|c| c.borrow_mut().take());
                     return;
                 }
                 let _ = TranslateMessage(&msg);

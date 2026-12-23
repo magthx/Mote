@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::path::Path;
+use toml_edit::{Item, Table};
 
 pub const DEFAULT_TOML: &str = include_str!("../mote.toml");
 
@@ -230,6 +232,35 @@ impl Anchor {
     }
 }
 
+/// The config text. A missing file means the default one; any other failure is reported, so
+/// that a file which cannot be read (e.g. saved as ANSI) is never overwritten.
+pub fn read(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DEFAULT_TOML.to_string()),
+        r => r.map_err(|e| format!("{}: {e}", path.display())),
+    }
+}
+
+/// Atomic write (temp + rename): neither a crash nor the file watcher ever sees half a file.
+pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(tmp, path)
+}
+
+/// `parent[key]` as a standard table: created if missing, converted if it was written inline.
+pub fn child<'a>(parent: &'a mut Table, key: &str) -> &'a mut Table {
+    let item = parent.entry(key).or_insert_with(|| {
+        let mut t = Table::new();
+        t.set_implicit(true);
+        Item::Table(t)
+    });
+    if !item.is_table() {
+        *item = Item::Table(std::mem::take(item).into_table().unwrap_or_default());
+    }
+    item.as_table_mut().expect("just made a table")
+}
+
 pub fn parse(src: &str) -> Result<Config, String> {
     toml::from_str(src).map_err(|e| e.to_string())
 }
@@ -291,6 +322,24 @@ mod tests {
     #[test]
     fn unknown_key_type_is_reported() {
         assert!(parse("[measure.a]\ntype = \"nope\"").is_err());
+    }
+
+    #[test]
+    fn unreadable_files_are_not_replaced_by_the_default() {
+        let path = std::env::temp_dir().join(format!("mote-read-{}.toml", std::process::id()));
+        assert_eq!(read(&path).unwrap(), DEFAULT_TOML); // missing
+        std::fs::write(&path, b"text = \"caf\xe9\"").unwrap(); // ANSI
+        assert!(read(&path).is_err());
+        write(&path, "\u{feff}[general]\nlocked = true\n").unwrap(); // Notepad's BOM is fine
+        assert!(parse(&read(&path).unwrap()).unwrap().general.locked);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn inline_tables_become_editable() {
+        let mut doc: toml_edit::DocumentMut = "widget = { a = { x = 1 } }".parse().unwrap();
+        child(child(doc.as_table_mut(), "widget"), "a")["x"] = toml_edit::value(2);
+        assert_eq!(parse(&doc.to_string()).unwrap().widget["a"].x, 2);
     }
 
     #[test]

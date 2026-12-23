@@ -6,6 +6,7 @@ use crate::i18n::Lang;
 use crate::media;
 use crate::weather;
 use std::collections::BTreeMap;
+use std::io::Read;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Value {
@@ -166,7 +167,8 @@ pub fn format_time(fmt: &str, t: &Dt, names: &dyn Fn(Name, &Dt) -> String) -> St
 
 /// How often a time format needs refreshing, in seconds.
 fn time_interval(fmt: &str) -> u64 {
-    let has = |cs: &str| fmt.match_indices('%').any(|(i, _)| fmt[i + 1..].chars().next().is_some_and(|c| cs.contains(c)));
+    let has =
+        |cs: &str| fmt.match_indices('%').any(|(i, _)| fmt[i + 1..].chars().next().is_some_and(|c| cs.contains(c)));
     if has("ST") {
         1
     } else if has("HIMpR") {
@@ -279,15 +281,16 @@ impl Engine {
         let measures = cfgs
             .iter()
             .map(|(name, c)| {
-                let secs = c.interval.map(|i| (i * 1000.0) as u64).unwrap_or_else(|| match c.kind {
-                    Kind::Time => 1000 * time_interval(c.format.as_deref().unwrap_or("%H:%M")),
-                    Kind::Cpu | Kind::Network => 2000,
-                    Kind::Media => 3000,
-                    Kind::Memory | Kind::File => 5000,
-                    Kind::Battery => 30_000,
-                    Kind::Disk | Kind::Uptime | Kind::Countdown | Kind::Weather => 60_000,
-                    Kind::Calc => u64::MAX,
-                });
+                let secs =
+                    c.interval.filter(|&i| i > 0.0).map(|i| (i * 1000.0) as u64).unwrap_or_else(|| match c.kind {
+                        Kind::Time => 1000 * time_interval(c.format.as_deref().unwrap_or("%H:%M")),
+                        Kind::Cpu | Kind::Network => 2000,
+                        Kind::Media => 3000,
+                        Kind::Memory | Kind::File => 5000,
+                        Kind::Battery => 30_000,
+                        Kind::Disk | Kind::Uptime | Kind::Countdown | Kind::Weather => 60_000,
+                        Kind::Calc => u64::MAX,
+                    });
                 let m = Measure {
                     cfg: c.clone(),
                     interval_ms: secs.max(250),
@@ -355,13 +358,12 @@ impl Engine {
     pub fn update(&mut self, now: u64) -> bool {
         let mut changed = false;
         let wall = sys::wall_ms();
-        let locale = self.locale.clone();
         let local = sys::local_now();
         for (_, m) in &mut self.measures {
             if m.interval_ms == u64::MAX || m.due > now {
                 continue;
             }
-            let v = compute(m, &local, locale.as_deref(), now);
+            let v = compute(m, &local, self.locale.as_deref(), now);
             changed |= v != m.value;
             m.value = v;
             // Time measures line up with the wall clock so the minute changes exactly on the minute.
@@ -370,18 +372,20 @@ impl Engine {
             } else if m.cfg.kind == Kind::Time {
                 now + (m.interval_ms - wall % m.interval_ms) + 20
             } else {
-                now + m.interval_ms
+                now.saturating_add(m.interval_ms)
             };
         }
         // calc depends on the others, so it runs last, whenever anything changed.
-        let nums: Vec<(String, f64)> = self.measures.iter().map(|(n, m)| (n.clone(), m.value.num)).collect();
+        let calcs = self.measures.iter().any(|(_, m)| m.cfg.kind == Kind::Calc);
+        let nums: Vec<(String, f64)> =
+            self.measures.iter().filter(|_| calcs).map(|(n, m)| (n.clone(), m.value.num)).collect();
         for (_, m) in &mut self.measures {
             if m.cfg.kind != Kind::Calc {
                 continue;
             }
             let lookup = |n: &str| nums.iter().find(|(k, _)| k == n).map(|(_, v)| *v);
             let num = m.cfg.expr.as_deref().and_then(|e| calc(e, &lookup)).unwrap_or(0.0);
-            let d = m.cfg.decimals.unwrap_or(0);
+            let d = decimals(&m.cfg);
             let v = Value {
                 text: apply(m.cfg.format.as_deref(), "{v}", &format!("{num:.d$}")),
                 num,
@@ -394,9 +398,24 @@ impl Engine {
     }
 }
 
+/// Capped: formatting panics on an absurd precision.
+fn decimals(c: &MeasureCfg) -> usize {
+    c.decimals.unwrap_or(0).min(10)
+}
+
+/// First 2000 characters of a text file, without reading the rest of a big one.
+fn head(path: &str) -> String {
+    let mut bytes = Vec::new();
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.take(8000).read_to_end(&mut bytes);
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    text.trim_start_matches('\u{feff}').trim().chars().take(2000).collect()
+}
+
 fn compute(m: &mut Measure, local: &Dt, locale: Option<&str>, now: u64) -> Value {
     let c = &m.cfg;
-    let d = c.decimals.unwrap_or(0);
+    let d = decimals(c);
     match c.kind {
         Kind::Time => {
             let names = |n: Name, t: &Dt| sys::name(n, t, locale);
@@ -415,20 +434,31 @@ fn compute(m: &mut Measure, local: &Dt, locale: Option<&str>, now: u64) -> Value
                     let text = weather::format(c.format.as_deref().unwrap_or("{icon}  {temp}  {desc}"), &w, lang);
                     Value { text, num: w.temp, ratio: 0.0 }
                 }
-                None => Value { text: if busy { "…" } else if c.format.as_deref() == Some("{icon}") { "☁" } else { lang.strings().no_weather }.into(), ..Default::default() },
+                None => Value {
+                    text: if busy {
+                        "…"
+                    } else if c.format.as_deref() == Some("{icon}") {
+                        "☁"
+                    } else {
+                        lang.strings().no_weather
+                    }
+                    .into(),
+                    ..Default::default()
+                },
             }
         }
         Kind::Media => {
             let (track, pending) = media::get();
             m.state = if pending { State::Waiting } else { State::None };
             let text = match track.filter(|t| !t.title.is_empty()) {
-                Some(t) => c.format.as_deref().unwrap_or("{title}\n{artist}").replace("{title}", &t.title).replace("{artist}", &t.artist),
+                Some(t) => c
+                    .format
+                    .as_deref()
+                    .unwrap_or("{title}\n{artist}")
+                    .replace("{title}", &t.title)
+                    .replace("{artist}", &t.artist),
                 None if pending => "…".into(),
-                None => match Lang::resolve(locale.unwrap_or("auto")) {
-                    Lang::Es => "Nada en reproducción".into(),
-                    Lang::Zh => "没有正在播放的内容".into(),
-                    Lang::En => "Nothing playing".into(),
-                },
+                None => Lang::resolve(locale.unwrap_or("auto")).strings().nothing_playing.into(),
             };
             Value { text, ..Default::default() }
         }
@@ -492,8 +522,7 @@ fn compute(m: &mut Measure, local: &Dt, locale: Option<&str>, now: u64) -> Value
             Value { text: apply(c.format.as_deref(), "{v}", &remaining_text(s)), num: s as f64, ratio: 0.0 }
         }
         Kind::File => {
-            let t = c.path.as_deref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-            let t: String = t.trim().chars().take(2000).collect();
+            let t = c.path.as_deref().map(head).unwrap_or_default();
             Value { text: apply(c.format.as_deref(), "{v}", &t), num: t.trim().parse().unwrap_or(0.0), ratio: 0.0 }
         }
         Kind::Calc => m.value.clone(),
@@ -506,6 +535,7 @@ mod sys {
     use super::{Dt, Name};
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx};
     use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -513,7 +543,6 @@ mod sys {
         GetLocalTime, GetSystemTimeAsFileTime, GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     };
     use windows::Win32::System::Threading::GetSystemTimes;
-    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx};
 
     pub fn tick() -> u64 {
         unsafe { GetTickCount64() }
@@ -528,7 +557,14 @@ mod sys {
 
     pub fn local_now() -> Dt {
         let s = unsafe { GetLocalTime() };
-        Dt { y: s.wYear as i32, mo: s.wMonth as u32, d: s.wDay as u32, h: s.wHour as u32, mi: s.wMinute as u32, s: s.wSecond as u32 }
+        Dt {
+            y: s.wYear as i32,
+            mo: s.wMonth as u32,
+            d: s.wDay as u32,
+            h: s.wHour as u32,
+            mi: s.wMinute as u32,
+            s: s.wSecond as u32,
+        }
     }
 
     pub fn name(n: Name, t: &Dt, locale: Option<&str>) -> String {
@@ -597,7 +633,7 @@ mod sys {
         (free as f64, total as f64)
     }
 
-    /// Total bytes received (or sent) on all active, non-loopback interfaces.
+    /// Total bytes received (or sent) by the active network adapters.
     pub fn net_bytes(down: bool) -> u64 {
         let mut sum = 0u64;
         unsafe {
@@ -605,8 +641,9 @@ mod sys {
             if GetIfTable2(&mut table).is_ok() && !table.is_null() {
                 let rows = std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
                 for r in rows {
-                    // OperStatus 1 = up, Type 24 = software loopback
-                    if r.OperStatus.0 == 1 && r.Type != 24 {
+                    // The table also lists filter and virtual layers that repeat an adapter's
+                    // traffic: count hardware only (bit 0 of the flags). OperStatus 1 = up.
+                    if r.OperStatus.0 == 1 && r.InterfaceAndOperStatusFlags._bitfield & 1 != 0 {
                         sum += if down { r.InOctets } else { r.OutOctets };
                     }
                 }
@@ -707,6 +744,16 @@ mod tests {
         assert_eq!(fmt_bytes(512.0), "512 B");
         assert_eq!(fmt_bytes(1536.0), "1.5 KB");
         assert_eq!(fmt_bytes(150.0 * 1024.0 * 1024.0), "150 MB");
+    }
+
+    #[test]
+    fn hostile_values() {
+        let c =
+            MeasureCfg { kind: Kind::Uptime, interval: Some(1e300), decimals: Some(usize::MAX), ..Default::default() };
+        let mut e = Engine::new(&BTreeMap::from([("a".to_string(), c)]), None);
+        e.update(now_ms()); // neither the huge interval nor the precision may panic
+        assert_eq!(decimals(&MeasureCfg { decimals: Some(99), ..Default::default() }), 10);
+        assert_eq!(head("Z:/does/not/exist"), "");
     }
 
     #[test]

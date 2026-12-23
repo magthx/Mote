@@ -2,19 +2,25 @@
 
 [English](README.md) | [Español](README.es.md) | 简体中文
 
+[![ci](https://github.com/magthx/mote/actions/workflows/ci.yml/badge.svg)](https://github.com/magthx/mote/actions/workflows/ci.yml)
+
 一个小巧的 Windows 桌面小部件引擎。Mote 可以在桌面上显示文字和进度条（日期、倒计时、CPU 和内存、电池，以及任何你能用几行 TOML 描述的内容），然后进入休眠。
 
-- 单个 380 KB 的可执行文件。无需安装程序，无需运行时，也无需安装任何依赖。
-- 约 8 MB 私有内存，CPU 占用几乎为 0%。Mote 没有轮询循环：它会一直休眠，直到下一项数据需要更新，或收到消息、配置发生变化。
+- 单个 1.7 MB 的可执行文件（含字体）。无需安装程序，无需运行时，也无需安装任何依赖。
+- 约 12 MB 私有内存，CPU 占用低于 1%。Mote 没有轮询循环：它会一直休眠，直到下一项数据需要更新，或收到消息、配置发生变化。
 - 一个易读的 `mote.toml`。保存文件后，小部件立即更新。
 - 支持英语、西班牙语和中文：界面语言以及星期和月份名称都跟随 Windows 的显示语言。
 - 使用 Rust 编写，基于 Win32、Direct2D 和 DirectWrite 接口。
 
+![默认布局，由 Mote 引擎渲染](docs/screenshot.png)
+
 ## 快速开始
 
-1. 在 [Releases](../../releases) 页面下载 `mote.exe`。
-2. 运行它。程序旁会生成一个 `mote.toml`，系统托盘中会出现一个小圆点。
-3. 右键单击托盘图标，可以重新加载、打开配置文件或退出。
+1. 编译程序（见[构建](#构建)）。
+2. 运行 `mote.exe`。程序旁会生成一个 `mote.toml`，系统托盘中会出现一个小圆点。
+3. 右键单击托盘图标，可以选择皮肤和布局、打开设置或退出。
+
+放在同一目录下的 `mote-settings.exe` 是可视化编辑器（界面为英语或西班牙语）。
 
 若要随 Windows 启动，请在 `shell:startup` 打开的文件夹中放入 `mote.exe` 的快捷方式。
 
@@ -54,12 +60,16 @@ text = "{clock}"
 | `uptime` | 开机时长 | |
 | `file` | 文本文件内容 | `path` |
 | `calc` | 对数据项或数字做 `a + b`、`a - b`、`a * b`、`a / b` 运算 | `expr`、`decimals` |
+| `weather` | 当前天气（[Open-Meteo](https://open-meteo.com/)，CC BY 4.0，仅限非商业用途） | `city`、`unit` = `celsius` 或 `fahrenheit` |
+| `media` | 正在播放的内容 | `format`，支持 `{title}` `{artist}` |
 
 所有数据项都支持 `format`（包含 `{v}` 的模板，`time` 除外）、以秒为单位的 `interval` 和 `decimals`。
 
 ### 小部件
 
-`type` 为 `text`（默认）或 `bar`（按 `source` 数据项的比例填充）。位置由 `anchor`（`top-left`、`top`、`top-right`、`left`、`center`、`right`、`bottom-left`、`bottom`、`bottom-right`）、`x`、`y` 和 `monitor` 决定。样式由 `font`、`size`、`weight`、`color`（`#RRGGBB` 或 `#RRGGBBAA`）、`opacity`、`align`、`spacing`、`uppercase` 和 `shadow` 决定。尺寸以 100% 缩放下的像素为单位，并会随每个显示器的 DPI 缩放。
+皮肤的用法类似 Rainmeter：在托盘菜单中勾选，拖动即可摆放，右键可卸载。自定义皮肤放在 `skins\*.toml`。带 `action` 的小部件在单击时会运行程序，使用他人的皮肤前请先检查内容。
+
+`type` 为 `text`（默认）、`calendar`（当月日历）或 `bar`（按 `source` 数据项的比例填充）。位置由 `anchor`（`top-left`、`top`、`top-right`、`left`、`center`、`right`、`bottom-left`、`bottom`、`bottom-right`）、`x`、`y` 和 `monitor` 决定。样式由 `font`、`size`、`weight`、`color`（`#RRGGBB` 或 `#RRGGBBAA`）、`opacity`、`align`、`spacing`、`uppercase` 和 `shadow` 决定。尺寸以 100% 缩放下的像素为单位，并会随每个显示器的 DPI 缩放。
 
 ### 通用设置
 
@@ -73,14 +83,15 @@ layer = "bottom"    # bottom | top
 
 ## 性能
 
-在 Windows 11 上使用默认配置测得（三个小部件，CPU 和内存每隔几秒更新一次）：
+在 Windows 11 上使用默认配置测得（19 个小部件，CPU、内存和网络每隔几秒更新一次）：
 
 | | |
 |---|---|
-| 可执行文件 | 380 KB |
-| 私有内存 | 约 8 MB |
-| CPU | 约 0% |
-| 磁盘和网络 | 无 |
+| `mote.exe` | 1.7 MB（约一半为内置字体） |
+| `mote-settings.exe` | 5.4 MB，仅在打开时运行 |
+| 私有内存 | 约 12 MB |
+| CPU | 低于单核的 1% |
+| 网络 | 无（除非设置了天气城市） |
 
 Mote 有意采用软件渲染：不占用任何 GPU 资源，只在小部件的文字真正变化时才重新绘制。
 
@@ -89,11 +100,11 @@ Mote 有意采用软件渲染：不占用任何 GPU 资源，只在小部件的�
 需要较新的稳定版 Rust 工具链和 MSVC 构建工具。
 
 ```
-cargo test
-cargo build --release
+cargo test --all-features
+cargo build --release --all-features
 ```
 
-生成的程序位于 `target/release/mote.exe`。
+生成的程序位于 `target/release/`。
 
 ## 限制
 

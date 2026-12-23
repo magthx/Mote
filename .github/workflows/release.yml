@@ -9,7 +9,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release --locked --features settings
+      - run: cargo test --locked --all-features
+      - run: cargo build --release --locked --all-features
       - uses: softprops/action-gh-release@v2
         with:
           files: |
