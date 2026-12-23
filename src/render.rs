@@ -154,14 +154,18 @@ impl Surface {
                         l1.SetCharacterSpacing(0.0, s.spacing, 0.0, all)?;
                     }
                     if s.shadow {
-                        brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.35 * s.color[3] });
-                        let off = (s.size / 24.0).clamp(1.0, 3.0);
-                        rt.DrawTextLayout(
-                            Vector2 { x: off, y: off },
-                            &layout,
-                            &brush,
-                            D2D1_DRAW_TEXT_OPTIONS_NONE,
-                        );
+                        // Soft halo: eight faint copies around the text, biased downwards.
+                        // Keeps the text readable on both light and dark wallpapers.
+                        brush.SetColor(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.28 * s.color[3] });
+                        let d = (s.size / 20.0).clamp(1.0, 3.5);
+                        for (dx, dy) in [(-1.0, -0.5), (0.0, -1.0), (1.0, -0.5), (-1.0, 0.5), (1.0, 0.5), (-1.0, 1.5), (0.0, 2.0), (1.0, 1.5)] {
+                            rt.DrawTextLayout(
+                                Vector2 { x: dx * d, y: dy * d },
+                                &layout,
+                                &brush,
+                                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                            );
+                        }
                         brush.SetColor(&col(s.color));
                     }
                     rt.DrawTextLayout(Vector2 { x: 0.0, y: 0.0 }, &layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
