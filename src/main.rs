@@ -220,7 +220,11 @@ impl Widget {
     }
 
     fn group_of(name: &str, cfg: &WidgetCfg) -> String {
-        if cfg.group.is_empty() { name.to_string() } else { cfg.group.clone() }
+        if cfg.group.is_empty() {
+            name.to_string()
+        } else {
+            cfg.group.clone()
+        }
     }
 
     /// Draws and presents if what is shown changed (or `force`). False if that failed.
