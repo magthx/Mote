@@ -104,6 +104,40 @@ struct Widget {
     last: String,
     group: String,
     locked: bool,
+    name: String,
+    ex: WINDOW_EX_STYLE,
+}
+
+/// Where a widget's window goes and how: all that cannot change without a new window.
+struct Place {
+    dst: POINT,
+    size: SIZE,
+    ex: WINDOW_EX_STYLE,
+    scale: f32,
+    screen: RECT,
+}
+
+fn place(cfg: &WidgetCfg, layer: Layer, locked: bool, mons: &[Monitor]) -> Place {
+    let mon = mons.get(cfg.monitor).unwrap_or(&mons[0]);
+    let scale = mon.dpi as f32 / 96.0;
+    let px = |v: f32| (v * scale).round() as i32;
+    let (ww, wh) = (px(cfg.width as f32).max(1), px(cfg.height as f32).max(1));
+    let r = mon.rect;
+    let (ax, ay) = cfg.anchor.origin((ww, wh), (r.right - r.left, r.bottom - r.top));
+    let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    if locked && cfg.action.is_empty() {
+        ex |= WS_EX_TRANSPARENT; // click-through
+    }
+    if layer == Layer::Top {
+        ex |= WS_EX_TOPMOST; // set at creation: more reliable than SetWindowPos afterwards
+    }
+    Place {
+        dst: POINT { x: r.left + ax + px(cfg.x as f32), y: r.top + ay + px(cfg.y as f32) },
+        size: SIZE { cx: ww.min(render::MAX_SIDE), cy: wh.min(render::MAX_SIDE) },
+        ex,
+        scale,
+        screen: mon.full,
+    }
 }
 
 impl Drop for Widget {
@@ -123,25 +157,11 @@ impl Widget {
         locked: bool,
         mons: &[Monitor],
     ) -> windows::core::Result<Widget> {
-        let mon = mons.get(cfg.monitor).unwrap_or(&mons[0]);
-        let scale = mon.dpi as f32 / 96.0;
-        let px = |v: f32| (v * scale).round() as i32;
-        let (ww, wh) = (px(cfg.width as f32).max(1), px(cfg.height as f32).max(1));
-        let r = mon.rect;
-        let (ax, ay) = cfg.anchor.origin((ww, wh), (r.right - r.left, r.bottom - r.top));
-        let (x, y) = (r.left + ax + px(cfg.x as f32), r.top + ay + px(cfg.y as f32));
-
-        let (ww, wh) = (ww.min(render::MAX_SIDE), wh.min(render::MAX_SIDE));
+        let Place { dst, size, ex, scale, screen } = place(cfg, layer, locked, mons);
+        let (x, y, ww, wh) = (dst.x, dst.y, size.cx, size.cy);
         // Before the window: if this fails there is nothing to clean up.
         let surface = Surface::new(gfx, ww, wh)?;
         unsafe {
-            let mut ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-            if locked && cfg.action.is_empty() {
-                ex |= WS_EX_TRANSPARENT; // click-through
-            }
-            if layer == Layer::Top {
-                ex |= WS_EX_TOPMOST; // set at creation: more reliable than SetWindowPos afterwards
-            }
             let hwnd = CreateWindowExW(
                 ex,
                 CLASS,
@@ -161,12 +181,14 @@ impl Widget {
                 surface,
                 cfg: cfg.clone(),
                 scale,
-                dst: POINT { x, y },
-                size: SIZE { cx: ww, cy: wh },
-                screen: mon.full,
+                dst,
+                size,
+                screen,
                 last: String::new(),
-                group: if cfg.group.is_empty() { name.to_string() } else { cfg.group.clone() },
+                group: Widget::group_of(name, cfg),
                 locked,
+                name: name.to_string(),
+                ex,
             };
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             // After showing: placing a hidden window in the z-order is not reliable.
@@ -197,12 +219,16 @@ impl Widget {
         }
     }
 
-    /// Draws and presents if what is shown changed (or `force`).
-    fn refresh(&mut self, gfx: &Gfx, engine: &Engine, backdrop: Option<&Backdrop>, force: bool) {
+    fn group_of(name: &str, cfg: &WidgetCfg) -> String {
+        if cfg.group.is_empty() { name.to_string() } else { cfg.group.clone() }
+    }
+
+    /// Draws and presents if what is shown changed (or `force`). False if that failed.
+    fn refresh(&mut self, gfx: &Gfx, engine: &Engine, backdrop: Option<&Backdrop>, force: bool) -> bool {
         let content = Content::new(&self.cfg, engine);
         let key = content.key();
         if !force && key == self.last {
-            return;
+            return true;
         }
         let m = self.screen;
         let (left, top) = (self.dst.x - m.left, self.dst.y - m.top);
@@ -212,9 +238,11 @@ impl Widget {
         if !self.locked || !self.cfg.action.is_empty() {
             self.surface.make_grabbable();
         }
-        if painted && self.present().is_ok() {
+        let shown = painted && self.present().is_ok();
+        if shown {
             self.last = key;
         }
+        shown
     }
 }
 
@@ -299,9 +327,14 @@ impl App {
         self.lang = Lang::resolve(&cfg.general.language);
         self.layer = cfg.general.layer;
         self.engine = Engine::new(&cfg.measure, Lang::locale_for(&cfg.general.language));
-        self.widgets.clear();
         let mons = monitors();
         self.backdrop = if cfg.general.adaptive { Backdrop::load() } else { None };
+        // Unlocking and resuming reload with nothing moved: redraw in the same windows, or they blink.
+        if self.redraw(&cfg, &mons) {
+            self.schedule();
+            return;
+        }
+        self.widgets.clear();
         for (name, wc) in cfg.widget.iter().filter(|(_, w)| w.enabled) {
             match Widget::create(&self.gfx, name, wc, self.layer, cfg.general.locked, &mons) {
                 Ok(mut wd) => {
@@ -312,6 +345,28 @@ impl App {
             }
         }
         self.schedule();
+    }
+
+    /// Puts `cfg` into the existing windows. False if any has to be created, moved or resized.
+    fn redraw(&mut self, cfg: &Config, mons: &[Monitor]) -> bool {
+        let wanted: Vec<_> = cfg.widget.iter().filter(|(_, w)| w.enabled).collect();
+        if wanted.len() != self.widgets.len() {
+            return false;
+        }
+        for (wd, (name, wc)) in self.widgets.iter_mut().zip(wanted) {
+            let p = place(wc, self.layer, cfg.general.locked, mons);
+            if wd.name != *name || wd.dst != p.dst || wd.size != p.size || wd.ex != p.ex || wd.scale != p.scale {
+                return false;
+            }
+            wd.cfg = wc.clone();
+            wd.screen = p.screen;
+            wd.group = Widget::group_of(name, wc);
+            wd.locked = cfg.general.locked;
+            if !wd.refresh(&self.gfx, &self.engine, self.backdrop.as_ref(), true) {
+                return false;
+            }
+        }
+        true
     }
 
     fn widget(&self, hwnd: HWND) -> Option<&Widget> {
