@@ -1,6 +1,6 @@
 [package]
 name = "mote"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "A tiny, fast desktop widget engine for Windows"
 license = "MIT"
