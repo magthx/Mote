@@ -1,28 +1,16 @@
 [package]
 name = "mote"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A tiny, fast desktop widget engine for Windows"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/magthx/mote"
 
-[features]
-settings = ["dep:eframe"]
-
-[[bin]]
-name = "mote"
-path = "src/main.rs"
-
-[[bin]]
-name = "mote-settings"
-path = "src/settings.rs"
-required-features = ["settings"]
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"], optional = true }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 toml_edit = "0.25"
 
 [dependencies.windows]

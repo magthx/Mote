@@ -18,7 +18,7 @@ Widgets de escritorio ligeros para Windows: reloj, fecha, clima, monitor del sis
 
 ## Cómo empezar
 
-1. Descarga `mote.exe` y `mote-settings.exe` de la [última versión](https://github.com/magthx/mote/releases/latest) en la misma carpeta.
+1. Descarga `mote.exe` de la [última versión](https://github.com/magthx/mote/releases/latest).
 2. Ejecuta `mote.exe`. Haz clic derecho en su ícono de la bandeja para elegir skins o abrir los ajustes.
 
 Funciona en Windows 10 y 11. Los archivos no están firmados, así que Windows SmartScreen puede avisarte: elige **Más información** y después **Ejecutar de todas formas**.
@@ -28,7 +28,7 @@ Para iniciarlo con Windows, pon un acceso directo a `mote.exe` en la carpeta `sh
 Para compilarlo tú necesitas [Rust](https://rustup.rs/) y las herramientas de compilación de MSVC:
 
 ```
-cargo build --release --all-features
+cargo build --release
 ```
 
 ## Personalización

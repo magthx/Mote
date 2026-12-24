@@ -1,24 +1,8 @@
 //! Mote Settings: a visual editor for mote.toml, drawn on a live preview of the desktop. It only edits the file (keeping comments and
 //! layout, via toml_edit); the engine's file watcher applies every change live. Closing this
 //! window frees everything, so the engine itself stays tiny.
-#![windows_subsystem = "windows"]
-#![allow(dead_code)]
 
-#[path = "config.rs"]
-mod config;
-#[path = "contrast.rs"]
-mod contrast;
-#[path = "i18n.rs"]
-mod i18n;
-#[path = "measure.rs"]
-mod measure;
-#[path = "media.rs"]
-mod media;
-#[path = "render.rs"]
-mod render;
-#[path = "weather.rs"]
-mod weather;
-
+use crate::{config, contrast, i18n, measure, render};
 use config::{Anchor, Config, WidgetCfg};
 use contrast::Backdrop;
 use eframe::egui::{
@@ -186,23 +170,6 @@ fn row_combo(ui: &mut Ui, t: &mut Table, label: &str, k: &str, d: &str, opts: &[
     let c = combo(ui, k, t, k, d, opts);
     ui.end_row();
     c
-}
-
-fn row_color(ui: &mut Ui, t: &mut Table, label: &str, k: &str, d: &str) -> bool {
-    ui.label(label);
-    let mut c = config::color(gs(t, k, d));
-    let ch = ui.color_edit_button_rgba_unmultiplied(&mut c).changed();
-    if ch {
-        let b = |v: f32| (v * 255.0).round() as u8;
-        let hex = if c[3] >= 0.999 {
-            format!("#{:02X}{:02X}{:02X}", b(c[0]), b(c[1]), b(c[2]))
-        } else {
-            format!("#{:02X}{:02X}{:02X}{:02X}", b(c[0]), b(c[1]), b(c[2]), b(c[3]))
-        };
-        set(t, k, hex);
-    }
-    ui.end_row();
-    ch
 }
 
 fn row_font(ui: &mut Ui, t: &mut Table, label: &str, d: &str) -> bool {
@@ -1408,7 +1375,8 @@ impl eframe::App for Settings {
     }
 }
 
-fn main() -> eframe::Result<()> {
+/// Runs the settings window (`mote.exe --settings`) until it is closed.
+pub fn run() -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Mote")

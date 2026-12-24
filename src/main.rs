@@ -6,6 +6,7 @@ mod i18n;
 mod measure;
 mod media;
 mod render;
+mod settings;
 mod skins;
 mod weather;
 
@@ -406,15 +407,15 @@ fn changed_on_disk(app: &App) -> bool {
     std::fs::metadata(&app.path).and_then(|m| m.modified()).ok() != app.stamp
 }
 
-/// Launches mote-settings.exe from next to this exe (a separate process: zero cost while closed).
+/// Runs this exe again as the settings window (a separate process: zero cost while closed).
 fn open_settings() {
-    let exe = std::env::current_exe().unwrap_or_default().with_file_name("mote-settings.exe");
+    let exe = std::env::current_exe().unwrap_or_default();
     unsafe {
         let _ = ShellExecuteW(
             None,
             w!("open"),
             &HSTRING::from(exe.as_os_str()),
-            PCWSTR::null(),
+            w!("--settings"),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         );
@@ -695,6 +696,11 @@ unsafe fn make_icon() -> HICON {
 }
 
 fn main() {
+    // Before the single-instance check: the settings window runs next to the widgets.
+    if std::env::args().any(|a| a == "--settings") {
+        let _ = settings::run();
+        return;
+    }
     unsafe {
         // One instance only.
         let _guard = CreateMutexW(None, true, w!("Local\\Mote.SingleInstance"));

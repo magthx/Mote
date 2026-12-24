@@ -9,11 +9,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked --all-features
-      - run: cargo build --release --locked --all-features
+      - run: cargo test --locked
+      - run: cargo build --release --locked
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             target/release/mote.exe
-            target/release/mote-settings.exe
           generate_release_notes: true
